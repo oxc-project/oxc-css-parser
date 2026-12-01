@@ -56,6 +56,8 @@ No postcss-less leniency.
 - Variable and property names are `[\w-]+` (`@-`, `@1`, `$-`), not CSS idents
 - A string interpolates only on an exact `@{name}` / `${name}`; `"@{box"` and the outer `@{box-` of `"@{box-@{suffix}}"` are text
 - An unquoted `url()` body runs to `)`, whitespace and newlines included
+- A mixin path without parens or lookups is no call in a value (`mixin.call(inValue)`): a normal property rejects it,
+  a variable keeps it as text (`@v: .a .b`), flagged `value_is_raw`
 - A variable declaration must reach `;` / `}`: `@page :first { ... }` is an at-rule, and the permissive `@this: () => { ... };` read is tried only when no typed value parses
 
 ### Block contents
