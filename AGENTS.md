@@ -13,6 +13,7 @@ Each line has one grammar owner.
 postcss is never one, and neither is "Prettier prints it".
 
 Changing acceptance is additive: it only turns errors into parses, with a comment citing the owner, a test pinning the strict shape, and the conformance snapshot flip in the PR.
+The one exception is a parse the owner itself rejects: turning it into an error is a bug fix, with the owner's rejection cited in the PR and a `tests/error/**` fixture pinning it.
 Changing how already-accepted input is represented is a bug fix or a refactor, and the PR says which.
 
 ### CSS

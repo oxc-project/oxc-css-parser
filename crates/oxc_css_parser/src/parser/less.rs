@@ -331,7 +331,7 @@ impl<'a> Parser<'a> {
         } else if mixin_call.args.is_none() {
             // less.js `mixin.call(inValue)`: without parens or lookups it is no call in a value.
             // A variable then keeps it as text (`permissiveValue`): `@v: .a .b` is a selector for `@{v}`
-            Err(Error { kind: ErrorKind::ExpectComponentValue, span: mixin_call.span })
+            Err(Error { kind: ErrorKind::UnexpectedLessMixinCall, span: mixin_call.span })
         } else {
             Ok(ComponentValue::LessMixinCall(self.alloc(mixin_call)))
         }
