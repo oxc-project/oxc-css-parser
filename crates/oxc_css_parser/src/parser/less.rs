@@ -328,6 +328,10 @@ impl<'a> Parser<'a> {
                 lookups,
                 span,
             })))
+        } else if mixin_call.args.is_none() {
+            // less.js `mixin.call(inValue)`: without parens or lookups it is no call in a value.
+            // A variable then keeps it as text (`permissiveValue`): `@v: .a .b` is a selector for `@{v}`
+            Err(Error { kind: ErrorKind::UnexpectedLessMixinCall, span: mixin_call.span })
         } else {
             Ok(ComponentValue::LessMixinCall(self.alloc(mixin_call)))
         }
@@ -1840,8 +1844,8 @@ impl<'a> Parse<'a> for LessVariableDeclaration<'a> {
 
         let name = input.parse::<LessVariable>()?;
         let (_, colon_span) = input.cursor.expect_colon()?;
-        let value = if matches!(input.cursor.peek()?.token, Token::LBrace(..)) {
-            ComponentValue::LessDetachedRuleset(input.parse()?)
+        let (value, value_is_raw) = if matches!(input.cursor.peek()?.token, Token::LBrace(..)) {
+            (ComponentValue::LessDetachedRuleset(input.parse()?), false)
         } else {
             let typed = input.try_parse(|p| {
                 p.with_state(ParserState {
@@ -1850,8 +1854,8 @@ impl<'a> Parse<'a> for LessVariableDeclaration<'a> {
                 })
                 .parse_maybe_less_list(/* allow_comma */ true)
             });
-            let value = match typed {
-                Ok(value) => value,
+            let (value, value_is_raw) = match typed {
+                Ok(value) => (value, false),
                 // No typed value: only then does less.js `permissiveValue` take any
                 // balanced token run (`@this: () => { ... };`), and only one ending in `;`
                 Err(error) => {
@@ -1865,11 +1869,9 @@ impl<'a> Parse<'a> for LessVariableDeclaration<'a> {
                     let Some(end) = end else {
                         return Err(error);
                     };
-                    ComponentValue::LessList(LessList {
-                        elements: values,
-                        comma_spans: None,
-                        span: Span { start, end },
-                    })
+                    let list =
+                        LessList { elements: values, comma_spans: None, span: Span { start, end } };
+                    (ComponentValue::LessList(list), true)
                 }
             };
             // less.js `declaration`: a value that stops short of the statement boundary is
@@ -1882,10 +1884,10 @@ impl<'a> Parse<'a> for LessVariableDeclaration<'a> {
                 let span = input.cursor.peek()?.span;
                 return Err(Error { kind: ErrorKind::TryParseError, span });
             }
-            value
+            (value, value_is_raw)
         };
         let span = Span { start: name.span.start, end: value.span().end };
-        Ok(LessVariableDeclaration { span, name, colon_span, value })
+        Ok(LessVariableDeclaration { span, name, colon_span, value, value_is_raw })
     }
 }
 

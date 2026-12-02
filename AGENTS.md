@@ -13,6 +13,7 @@ Each line has one grammar owner.
 postcss is never one, and neither is "Prettier prints it".
 
 Changing acceptance is additive: it only turns errors into parses, with a comment citing the owner, a test pinning the strict shape, and the conformance snapshot flip in the PR.
+The one exception is a parse the owner itself rejects: turning it into an error is a bug fix, with the owner's rejection cited in the PR and a `tests/error/**` fixture pinning it.
 Changing how already-accepted input is represented is a bug fix or a refactor, and the PR says which.
 
 ### CSS
@@ -56,6 +57,8 @@ No postcss-less leniency.
 - Variable and property names are `[\w-]+` (`@-`, `@1`, `$-`), not CSS idents
 - A string interpolates only on an exact `@{name}` / `${name}`; `"@{box"` and the outer `@{box-` of `"@{box-@{suffix}}"` are text
 - An unquoted `url()` body runs to `)`, whitespace and newlines included
+- A mixin path without parens or lookups is no call in a value (`mixin.call(inValue)`): a normal property rejects it,
+  a variable keeps it as text (`@v: .a .b`), flagged `value_is_raw`
 - A variable declaration must reach `;` / `}`: `@page :first { ... }` is an at-rule, and the permissive `@this: () => { ... };` read is tried only when no typed value parses
 
 ### Block contents

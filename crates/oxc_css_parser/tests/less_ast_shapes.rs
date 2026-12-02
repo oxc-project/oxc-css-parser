@@ -194,3 +194,27 @@ fn percentage_is_a_selector_outside_keyframes() {
         block.statements
     );
 }
+
+// A mixin path without parens or lookups is no call in a value (less.js `mixin.call(inValue)`):
+// a variable keeps it as text, so the gap in `.a .b` is still a descendant combinator for `@{v}`.
+#[test]
+fn bare_mixin_path_in_variable_value_is_raw() {
+    let code = "@v: .a .b;\n@p: .a:hover > .b;\n@c: .ns .m();\n@l: .ns.m[@r];";
+    let ss = parse_less(code);
+    let decl = |i: usize| {
+        let Statement::LessVariableDeclaration(decl) = &ss.statements[i] else {
+            panic!("expected a variable declaration, got {:?}", ss.statements[i]);
+        };
+        decl
+    };
+    assert!(decl(0).value_is_raw);
+    assert_eq!(text(code, decl(0).value.span()), ".a .b");
+    assert!(decl(1).value_is_raw);
+    assert_eq!(text(code, decl(1).value.span()), ".a:hover > .b");
+
+    // With parens or a lookup it is a call
+    assert!(!decl(2).value_is_raw);
+    assert!(matches!(decl(2).value, ComponentValue::LessMixinCall(..)));
+    assert!(!decl(3).value_is_raw);
+    assert!(matches!(decl(3).value, ComponentValue::LessNamespaceValue(..)));
+}

@@ -1303,6 +1303,9 @@ pub struct LessVariableDeclaration<'a> {
     pub name: LessVariable<'a>,
     pub colon_span: Span,
     pub value: ComponentValue<'a>,
+    /// No typed value parsed, so `value` is the raw token run less.js `permissiveValue`
+    /// keeps as text: `@{name}` substitutes it as written.
+    pub value_is_raw: bool,
 }
 
 #[derive(Debug)]
