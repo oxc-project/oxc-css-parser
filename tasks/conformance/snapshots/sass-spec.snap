@@ -206,7 +206,7 @@ ERROR    spec/libsass-todo-issues/issue_2023/type-selector-nr.hrx::input.scss   
 ERROR    spec/libsass-todo-issues/issue_221260.hrx::input.scss    expect token `<eof>`, but found `}`
 ERROR    spec/libsass-todo-issues/issue_221262.hrx::input.scss    CSS rule is expected
 RECOVER  spec/libsass-todo-issues/issue_221262.hrx::output.css    unclosed parenthesis before end of file
-ERROR    spec/libsass-todo-issues/issue_221264.hrx::input.scss    expect token `)`, but found `<eof>`
+ERROR    spec/libsass-todo-issues/issue_221264.hrx::input.scss    component value is expected
 ERROR    spec/libsass-todo-issues/issue_221292.hrx::input.scss    CSS rule is expected
 RECOVER  spec/libsass-todo-issues/issue_221292.hrx::output.css    unclosed parenthesis before end of file
 RECOVER  spec/libsass-todo-issues/issue_2295/error/basic.hrx::include.scss    declaration at top level is disallowed
