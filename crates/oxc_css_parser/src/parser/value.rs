@@ -681,7 +681,15 @@ impl<'a> Parser<'a> {
         let name_copy = Ident { name: name.name, raw: name.raw, span: name.span };
         match self.try_parse(|p| p.parse_function(InterpolableIdent::Literal(name))) {
             Ok(function) => Ok(function),
-            Err(_) => self.parse_raw_function(InterpolableIdent::Literal(name_copy)),
+            // Keep a typed failure at EOF over the raw one (which stops at a stray `}`),
+            // so `parse_function_args` sees the function is unclosed and gives up.
+            // Each unclosed level still rescans its tail raw: O(depth * len).
+            // Skip the raw attempt after an EOF failure if that ever matters.
+            Err(error) => {
+                let at_eof = error.span.start as usize == self.source.len();
+                self.parse_raw_function(InterpolableIdent::Literal(name_copy))
+                    .map_err(|raw_error| if at_eof { error } else { raw_error })
+            }
         }
     }
 
@@ -805,9 +813,18 @@ impl<'a> Parser<'a> {
                     return Err(Error { kind: ErrorKind::UnknownToken, span });
                 }
                 _ => {
-                    let Ok(value) = self.try_parse(ComponentValue::parse) else {
-                        values.push(ComponentValue::TokenWithSpan(self.cursor.bump()?));
-                        continue;
+                    let value = match self.try_parse(ComponentValue::parse) {
+                        Ok(value) => value,
+                        // Ran out of input before a closer:
+                        // every other reading of these tokens misses the same `)`,
+                        // and retrying token by token costs 2^depth on nested `f(f(...`.
+                        Err(error) if error.span.start as usize == self.source.len() => {
+                            return Err(error);
+                        }
+                        Err(_) => {
+                            values.push(ComponentValue::TokenWithSpan(self.cursor.bump()?));
+                            continue;
+                        }
                     };
                     if matches!(self.syntax, Syntax::Scss | Syntax::Sass) {
                         if let Some((_, mut span)) = self.cursor.eat_dot_dot_dot()? {
