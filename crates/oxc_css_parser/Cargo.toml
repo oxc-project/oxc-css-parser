@@ -1,6 +1,6 @@
 [package]
 name = "oxc-css-parser"
-version = "0.0.25"
+version = "0.0.26"
 edition = "2024"
 rust-version = "1.98.0"
 authors = []
