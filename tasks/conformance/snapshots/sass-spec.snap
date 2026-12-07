@@ -1,7 +1,7 @@
 suite: sass-spec
 sha: a2ead9225786d49e91f5cc36755b7713596a2338
-files: 26787   success: 26487   failed: 11   expected: 289
-clean: 26487  recovered: 9  hard_error: 2  panic: 0
+files: 26787   success: 26486   failed: 11   expected: 290
+clean: 26486  recovered: 9  hard_error: 2  panic: 0
 
 failures:
 RECOVER  spec/core_functions/string/unquote.hrx::meaningful_css_characters/output.css    unclosed block before end of file
@@ -197,6 +197,7 @@ ERROR    spec/libsass-closed-issues/issue_2365.hrx::input.scss    CSS rule is ex
 ERROR    spec/libsass-closed-issues/issue_2371.hrx::input.scss    expect token `{`, but found `<eof>`
 ERROR    spec/libsass-closed-issues/issue_2509.hrx::input.scss    attribute selector matcher is expected
 ERROR    spec/libsass-todo-issues/issue_1096.hrx::input.scss    expect token `<string>`, but found `<ident>`
+RECOVER  spec/libsass-todo-issues/issue_1694/quoted-right-paren.hrx::input.scss    expect token `)`, but found `}`
 RECOVER  spec/libsass-todo-issues/issue_1732/invalid/ruleset.hrx::input.scss    declaration at top level is disallowed
 ERROR    spec/libsass-todo-issues/issue_2016.hrx::input.scss    expect token `;`, but found `)`
 ERROR    spec/libsass-todo-issues/issue_2023/class-selector-id.hrx::input.scss    CSS rule is expected

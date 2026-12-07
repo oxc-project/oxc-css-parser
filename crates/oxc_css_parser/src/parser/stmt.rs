@@ -605,11 +605,27 @@ impl<'a> Parser<'a> {
                     continue;
                 }
                 token => {
-                    let was_empty = pairs.is_empty();
+                    let expected = pairs.last().map(|pair| match pair {
+                        crate::util::PairedToken::Paren => ")",
+                        crate::util::PairedToken::Bracket => "]",
+                        crate::util::PairedToken::Brace => "}",
+                    });
                     if !crate::util::track_paired_token(token, &mut pairs) {
+                        // A closer that does not match the open group ends the value
+                        // with the group still open (`--x: foo(1; }`).
+                        // CSS Syntax keeps the closer inside the group, which then runs to EOF,
+                        // so record the parse error: a consumer cannot tell this value from a balanced one.
+                        if let Some(expected) = expected {
+                            let actual = token.symbol();
+                            let span = self.cursor.peek()?.span;
+                            self.recoverable_errors.push(Error {
+                                kind: ErrorKind::Unexpected(expected, actual),
+                                span,
+                            });
+                        }
                         break;
                     }
-                    if was_empty && !pairs.is_empty() {
+                    if expected.is_none() && !pairs.is_empty() {
                         outermost_pair_span = Some(self.cursor.peek()?.span);
                     }
                 }
