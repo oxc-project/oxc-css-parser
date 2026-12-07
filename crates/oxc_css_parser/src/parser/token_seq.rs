@@ -32,6 +32,11 @@ impl<'a> Parser<'a> {
                 }
                 Token::Eof(..) => break,
                 token => {
+                    // TODO: a closer that does not match the open group (`@media (foo[) {}`) ends the scan with no error,
+                    // and the caller's `expect_r_paren()` takes it as the outer `)`.
+                    // css-syntax-3 keeps it inside the group, which then runs to EOF, so this is a parse error.
+                    // Kept for now: the tokens round-trip, and Prettier accepts and prints it as written.
+                    // To reject it, report `Unexpected` here as `parse_declaration_value_tokens` does.
                     if !crate::util::track_paired_token(token, &mut pairs) {
                         break;
                     }
