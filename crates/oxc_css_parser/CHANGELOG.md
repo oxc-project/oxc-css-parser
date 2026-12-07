@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.26](https://github.com/oxc-project/oxc-css-parser/compare/oxc-css-parser-v0.0.25...oxc-css-parser-v0.0.26) - 2026-12-03
+
+### Fixed
+
+- *(parser)* stop re-parsing nested unclosed functions exponentially ([#234](https://github.com/oxc-project/oxc-css-parser/pull/234))
+
 ## [0.0.25](https://github.com/oxc-project/oxc-css-parser/compare/oxc-css-parser-v0.0.24...oxc-css-parser-v0.0.25) - 2026-12-02
 
 ### Fixed
