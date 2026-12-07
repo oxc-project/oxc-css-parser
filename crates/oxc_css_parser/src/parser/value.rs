@@ -764,6 +764,7 @@ impl<'a> Parser<'a> {
                     continue;
                 }
                 token => {
+                    // TODO: same silent mismatched closer as `parse_tokens_in_parens` (`expression(a[)`).
                     if !util::track_paired_token(token, &mut pairs) {
                         break;
                     }
