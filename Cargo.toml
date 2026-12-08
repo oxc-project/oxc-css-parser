@@ -3,7 +3,6 @@ resolver = "3"
 members = [
   "crates/oxc_css_parser",
   "tasks/conformance",
-  "wasm",
 ]
 
 # <https://doc.rust-lang.org/rustc/lints/listing/allowed-by-default.html>

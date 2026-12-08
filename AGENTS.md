@@ -83,7 +83,6 @@ The only place a dialect line is relaxed.
 - `src/parser/`: one recursive-descent parser for every syntax; dialect-specific grammar in `less.rs`, `sass.rs`, `postcss_simple_vars.rs`, at-rule preludes in `at_rule/`
 - `src/ast_generated.rs`: span accessors, hand-maintained since the proc-macro derives were removed.
   A new node or variant needs its accessor here.
-- `wasm/`: WebAssembly build for the playground (`wasm-pack build --target web --no-typescript wasm`)
 
 ## Testing
 
@@ -94,7 +93,7 @@ The only place a dialect line is relaxed.
 | `just conformance [suite]...` | css-parsing-tests, wpt, webref, postcss-parser-tests, sass-spec, less.js; fetches the suites itself, snapshot-pinned |
 | `cargo bench -p oxc-css-parser --bench self` | parse speed over `benchmark/fixtures` (or a local `bench_data` directory) |
 
-CI (`.github/workflows`) runs the tests, fails when the conformance snapshots are stale, and builds the wasm on push.
+CI (`.github/workflows`) runs the tests and fails when the conformance snapshots are stale.
 
 - `tests/ast/**`: each fixture must parse without any error; the AST is not snapshotted.
 - `tests/error/**`: the fatal error is snapshotted; `tests/recoverable/**`: the recoverable errors are.
