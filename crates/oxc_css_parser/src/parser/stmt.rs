@@ -381,6 +381,45 @@ impl<'a> Parser<'a> {
 }
 
 /// End of a declaration's value: the declaration terminator tokens.
+/// Whether a `{` comes before a `;` or `}` from `start` on, outside strings, comments, `()` and `[]`;
+/// also when the source ends first.
+/// Only a CSS pre-check: no `//` comments or `#{}` interpolation.
+fn opens_block_first(source: &[u8], start: usize) -> bool {
+    let mut depth = 0u32;
+    let mut i = start;
+    while let Some(&byte) = source.get(i) {
+        match byte {
+            b'\\' => i += 1,
+            // A string also ends at a line break, as the tokenizer's bad string does
+            b'"' | b'\'' => {
+                i += 1;
+                while let Some(&c) = source.get(i) {
+                    match c {
+                        b'\\' => i += 1,
+                        b'\n' => break,
+                        c if c == byte => break,
+                        _ => {}
+                    }
+                    i += 1;
+                }
+            }
+            b'/' if source.get(i + 1) == Some(&b'*') => {
+                let Some(end) = source[i + 2..].windows(2).position(|w| w == b"*/") else {
+                    return true;
+                };
+                i += 2 + end + 1;
+            }
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth = depth.saturating_sub(1),
+            b'{' => return true,
+            b';' | b'}' if depth == 0 => return false,
+            _ => {}
+        }
+        i += 1;
+    }
+    true
+}
+
 fn at_declaration_value_end(token: &Token) -> bool {
     matches!(
         token,
@@ -726,6 +765,19 @@ impl<'a> Parser<'a> {
         is_top_level: bool,
         prefer_rule_error: bool,
     ) -> PResult<(Statement<'a>, bool)> {
+        // Most statements in a block are declarations, and the qualified rule attempt below
+        // tokenizes each of them once more before it fails.
+        // A CSS rule needs a `{` before the statement ends, so a statement whose `;` or `}` comes first
+        // is a declaration or neither: parse it as one directly,
+        // and leave a failure to the usual order, which then picks the error.
+        if self.syntax == Syntax::Css
+            && !is_top_level
+            && let Ok(token) = self.cursor.peek()
+            && !opens_block_first(self.source.as_bytes(), token.span.start as usize)
+            && let Ok(decl) = self.try_parse(Parser::parse_statement_declaration)
+        {
+            return Ok((Statement::Declaration(decl), false));
+        }
         match self.try_parse(QualifiedRule::parse) {
             Ok(rule) => Ok((Statement::QualifiedRule(rule), true)),
             Err(error_rule) => match self.parse_statement_declaration() {
