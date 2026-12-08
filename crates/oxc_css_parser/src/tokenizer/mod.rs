@@ -1,15 +1,10 @@
-#![expect(
-    clippy::unused_peekable,
-    reason = "lookahead clones of `chars` must keep its peeked byte"
-)]
-
 use crate::{
     config::{Syntax, TemplatePlaceholder},
     error::{Error, ErrorKind, PResult},
     pos::Span,
 };
 use oxc_allocator::{Allocator, Vec as ArenaVec};
-use std::{cmp::Ordering, iter::Peekable};
+use std::cmp::Ordering;
 use token::*;
 pub use token::{Token, TokenWithSpan};
 
@@ -18,21 +13,43 @@ mod misc;
 mod symbol;
 pub mod token;
 
-/// A byte iterator over the source, yielding `(offset, byte)` pairs — the
+/// A cursor over the source bytes, yielding `(offset, byte)` pairs — the
 /// byte-oriented counterpart of [`std::str::CharIndices`]. The tokenizer only
 /// ever branches on ASCII bytes; every byte of a multi-byte UTF-8 sequence is
 /// `>= 0x80`, which the grammar treats uniformly as a name/ident code point, so
 /// scanning byte-by-byte consumes whole code points and never stops mid-char.
+///
+/// An index into the whole source rather than a `Peekable` iterator:
+/// a peek is a load, a lookahead is `peek_at`, and a clone is two words.
 #[derive(Clone)]
 struct ByteIndices<'a> {
-    iter: std::slice::Iter<'a, u8>,
+    bytes: &'a [u8],
     offset: u32,
 }
 
 impl<'a> ByteIndices<'a> {
     #[inline]
     fn new(source: &'a str) -> Self {
-        Self { iter: source.as_bytes().iter(), offset: 0 }
+        Self { bytes: source.as_bytes(), offset: 0 }
+    }
+
+    #[inline]
+    fn peek(&self) -> Option<(u32, u8)> {
+        self.peek_at(0)
+    }
+
+    /// The byte `n` past the next one.
+    #[inline]
+    fn peek_at(&self, n: u32) -> Option<(u32, u8)> {
+        let at = self.offset + n;
+        self.bytes.get(at as usize).map(|&byte| (at, byte))
+    }
+
+    #[inline]
+    fn next_if(&mut self, f: impl FnOnce(&(u32, u8)) -> bool) -> Option<(u32, u8)> {
+        let next = self.peek().filter(f)?;
+        self.offset += 1;
+        Some(next)
     }
 }
 
@@ -41,16 +58,15 @@ impl Iterator for ByteIndices<'_> {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        let &byte = self.iter.next()?;
-        let offset = self.offset;
+        let next = self.peek()?;
         self.offset += 1;
-        Some((offset, byte))
+        Some(next)
     }
 }
 
 #[derive(Clone)]
 pub struct TokenizerState<'a> {
-    chars: Peekable<ByteIndices<'a>>,
+    chars: ByteIndices<'a>,
     current_indent: u16,
     indents: Vec<u16>,
     /// Depth of `(...)` nesting. In the indented syntax, newlines inside a group
@@ -94,7 +110,7 @@ impl<'a> Tokenizer<'a> {
     ) -> Self {
         let source_too_long = u32::try_from(source.len()).is_err();
         let source = if source_too_long { "" } else { source };
-        let mut chars = ByteIndices::new(source).peekable();
+        let mut chars = ByteIndices::new(source);
         if syntax == Syntax::Sass {
             while chars.next_if(|(_, c)| matches!(c, b'\n' | b'\r')).is_some() {}
         }
@@ -167,14 +183,12 @@ impl<'a> Tokenizer<'a> {
 
     /// Resume lexing at `offset`, an ASCII position inside the token last lexed.
     pub(crate) fn rewind_to(&mut self, offset: u32) {
-        self.state.chars =
-            ByteIndices { iter: self.source.as_bytes()[offset as usize..].iter(), offset }
-                .peekable();
+        self.state.chars.offset = offset;
     }
 
-    pub fn current_offset(&mut self) -> u32 {
+    pub fn current_offset(&self) -> u32 {
         if let Some((offset, _)) = self.state.chars.peek() {
-            *offset
+            offset
         } else {
             compact_offset(self.source.len())
         }
@@ -187,7 +201,7 @@ impl<'a> Tokenizer<'a> {
     }
 
     #[cold]
-    fn build_eof_error(&mut self) -> Error {
+    fn build_eof_error(&self) -> Error {
         if self.source_too_long {
             return Error { kind: ErrorKind::SourceTooLong, span: Span { start: 0, end: 0 } };
         }
@@ -198,7 +212,7 @@ impl<'a> Tokenizer<'a> {
     fn next(&mut self) -> PResult<TokenWithSpan<'a>> {
         // detect frequent tokens here, but DO NOT add too many and don't forget to do profiling
         match self.state.chars.peek() {
-            Some((_, c)) if is_start_of_ident(*c) && c != &b'-' => return self.scan_ident(),
+            Some((_, c)) if is_start_of_ident(c) && c != b'-' => return self.scan_ident(),
             Some((_, c)) if c.is_ascii_digit() => {
                 let (number, span) = self.scan_number();
                 return self.scan_dimension_or_percentage(number, span);
@@ -220,7 +234,7 @@ impl<'a> Tokenizer<'a> {
                 }
                 let token = TokenWithSpan {
                     token: Token::LBrace(LBrace {}),
-                    span: Span { start: *start, end: start + 1 },
+                    span: Span { start, end: start + 1 },
                 };
                 self.state.chars.next();
                 return Ok(token);
@@ -239,7 +253,7 @@ impl<'a> Tokenizer<'a> {
                 self.scan_hash()
             }
             (Some((_, b'\'' | b'"')), ..) => self.scan_string_or_template(),
-            (Some((_, b'@')), Some((_, c))) if self.starts_var_name(c, &mut chars) => {
+            (Some((_, b'@')), Some((_, c))) if self.starts_var_name(c, &chars) => {
                 self.scan_at_keyword()
             }
             (Some((start, b'-')), Some((_, b'-'))) => {
@@ -259,7 +273,7 @@ impl<'a> Tokenizer<'a> {
                 let (number, span) = self.scan_number();
                 self.scan_dimension_or_percentage(number, span)
             }
-            (Some((_, b'$')), Some((_, c))) if self.starts_var_name(c, &mut chars) => {
+            (Some((_, b'$')), Some((_, c))) if self.starts_var_name(c, &chars) => {
                 self.scan_dollar_var()
             }
             (Some((_, b'-')), Some((_, b'#')))
@@ -270,7 +284,7 @@ impl<'a> Tokenizer<'a> {
             }
             (Some((_, b'@' | b'$')), Some((_, b'{')))
                 if self.syntax == Syntax::Less
-                    && matches!(chars.peek(), Some((_, c)) if is_less_name_start(*c)) =>
+                    && matches!(chars.peek(), Some((_, c)) if is_less_name_start(c)) =>
             {
                 self.scan_less_lbrace_var()
             }
@@ -306,7 +320,7 @@ impl<'a> Tokenizer<'a> {
             self.state.indents.pop();
             return Some(TokenWithSpan {
                 token: Token::Dedent(Dedent {}),
-                span: Span { start: *i, end: *i },
+                span: Span { start: i, end: i },
             });
         }
         let mut indent = None;
@@ -319,21 +333,17 @@ impl<'a> Tokenizer<'a> {
                         self.skip_ws();
                     }
                 }
-                Some((_, b'/')) => {
-                    let mut chars = self.state.chars.clone();
-                    chars.next();
-                    match chars.next() {
-                        Some((_, b'*')) => self.scan_block_comment(),
-                        Some((_, b'/'))
-                            if self.syntax != Syntax::Css
-                                && (self.state.line_comments
-                                    || self.state.sass_interpolation_depth > 0) =>
-                        {
-                            self.scan_line_comment();
-                        }
-                        _ => break,
+                Some((_, b'/')) => match self.state.chars.peek_at(1) {
+                    Some((_, b'*')) => self.scan_block_comment(),
+                    Some((_, b'/'))
+                        if self.syntax != Syntax::Css
+                            && (self.state.line_comments
+                                || self.state.sass_interpolation_depth > 0) =>
+                    {
+                        self.scan_line_comment();
                     }
-                }
+                    _ => break,
+                },
                 _ => break,
             }
         }
@@ -341,13 +351,12 @@ impl<'a> Tokenizer<'a> {
     }
 
     fn skip_ws(&mut self) {
-        while let Some((_, c)) = self.state.chars.peek() {
-            if c.is_ascii_whitespace() {
-                self.state.chars.next();
-            } else {
-                break;
-            }
+        let chars = &mut self.state.chars;
+        let mut i = chars.offset as usize;
+        while chars.bytes.get(i).is_some_and(|&c| BYTE_CLASS[c as usize] & WS != 0) {
+            i += 1;
         }
+        chars.offset = compact_offset(i);
     }
 
     // Sass indented-syntax layout tokens: Indent / Dedent / Linebreak (no CSS equivalent).
@@ -364,7 +373,7 @@ impl<'a> Tokenizer<'a> {
                 }
             } else {
                 return start.map(|start| {
-                    let end = *i;
+                    let end = i;
                     let len = u16::try_from(end - start).unwrap_or(u16::MAX);
                     let span = Span { start, end };
                     self.state.current_indent = len;
@@ -396,26 +405,13 @@ impl<'a> Tokenizer<'a> {
         debug_assert_eq!(c, b'/');
         self.state.chars.next();
 
-        let content_end;
-        let end;
-        loop {
-            match self.state.chars.next() {
-                Some((_, b'*')) => {
-                    if let Some((i, b'/')) = self.state.chars.peek() {
-                        content_end = i - 1;
-                        end = i + 1;
-                        self.state.chars.next();
-                        break;
-                    }
-                }
-                Some(..) => {}
-                None => {
-                    content_end = self.current_offset();
-                    end = content_end;
-                    break;
-                }
-            }
-        }
+        let bytes = self.state.chars.bytes;
+        let body = self.state.chars.offset as usize;
+        let (content_end, end) = match bytes[body..].windows(2).position(|w| w == b"*/") {
+            Some(at) => (compact_offset(body + at), compact_offset(body + at + 2)),
+            None => (compact_offset(bytes.len()), compact_offset(bytes.len())),
+        };
+        self.state.chars.offset = end;
 
         if let Some(comments) = &mut self.comments {
             // SAFETY: `start + 2` skips the ASCII `/*`,
@@ -447,7 +443,7 @@ impl<'a> Tokenizer<'a> {
                     }
                 }
                 Some((i, b'\n')) => {
-                    end = *i;
+                    end = i;
                     if self.syntax != Syntax::Sass {
                         self.state.chars.next();
                     }
@@ -520,7 +516,7 @@ impl<'a> Tokenizer<'a> {
             // deeper content: the line belongs to the comment — consume it
             while let Some((i, c)) = self.state.chars.peek() {
                 if matches!(c, b'\n' | b'\r' | b'\x0C') {
-                    if *i >= content_start {
+                    if i >= content_start {
                         break;
                     }
                     self.state.chars.next();
@@ -541,17 +537,17 @@ impl<'a> Tokenizer<'a> {
         let end;
         let mut escaped = false;
         match self.state.chars.peek() {
-            Some((i, c)) if c.is_ascii_alphabetic() || *c == b'_' || !c.is_ascii() => {
-                start = *i;
+            Some((i, c)) if c.is_ascii_alphabetic() || c == b'_' || !c.is_ascii() => {
+                start = i;
                 self.state.chars.next();
             }
             // Less variable names may start with a digit (`@3`, `@{3}`); CSS idents may not
             Some((i, c)) if less_name && c.is_ascii_digit() => {
-                start = *i;
+                start = i;
                 self.state.chars.next();
             }
             Some((i, b'-')) => {
-                start = *i;
+                start = i;
                 self.state.chars.next();
                 match self.state.chars.peek() {
                     // `-\31 x`: the escape after the hyphen is one too
@@ -559,7 +555,7 @@ impl<'a> Tokenizer<'a> {
                         escaped = true;
                         self.scan_escape(/* backslash_consumed */ false)?;
                     }
-                    Some((_, c)) if is_start_of_ident(*c) => {
+                    Some((_, c)) if is_start_of_ident(c) => {
                         self.state.chars.next();
                     }
                     // `@-`, `@-1`, `@{-}`: a less.js name needs nothing behind the hyphen
@@ -570,31 +566,25 @@ impl<'a> Tokenizer<'a> {
             }
             Some((i, b'\\')) => {
                 escaped = true;
-                start = *i;
+                start = i;
                 self.scan_escape(/* backslash_consumed */ false)?;
             }
             _ => unreachable!(),
         }
 
         loop {
-            match self.state.chars.peek() {
-                Some((_, c))
-                    if c.is_ascii_alphanumeric() || *c == b'-' || *c == b'_' || !c.is_ascii() =>
-                {
-                    self.state.chars.next();
-                }
-                Some((_, b'\\')) => {
-                    escaped = true;
-                    self.scan_escape(/* backslash_consumed */ false)?;
-                }
-                Some((i, _)) => {
-                    end = *i;
-                    break;
-                }
-                None => {
-                    end = self.current_offset();
-                    break;
-                }
+            let chars = &mut self.state.chars;
+            let mut i = chars.offset as usize;
+            while chars.bytes.get(i).is_some_and(|&c| is_name_byte(c)) {
+                i += 1;
+            }
+            chars.offset = compact_offset(i);
+            if chars.bytes.get(i) == Some(&b'\\') {
+                escaped = true;
+                self.scan_escape(/* backslash_consumed */ false)?;
+            } else {
+                end = compact_offset(i);
+                break;
             }
         }
 
@@ -625,7 +615,7 @@ impl<'a> Tokenizer<'a> {
                             end = i + 1;
                             self.state.chars.next();
                         } else {
-                            end = *i;
+                            end = i;
                         }
                         break;
                     }
@@ -660,7 +650,7 @@ impl<'a> Tokenizer<'a> {
                     self.state.chars.next();
                 }
                 Some((i, _)) => {
-                    end = *i;
+                    end = i;
                     break;
                 }
                 None => {
@@ -688,7 +678,7 @@ impl<'a> Tokenizer<'a> {
                             self.state.chars.next();
                         }
                         Some((i, _)) => {
-                            end = *i;
+                            end = i;
                             break;
                         }
                         None => {
@@ -715,7 +705,7 @@ impl<'a> Tokenizer<'a> {
                         self.state.chars.next();
                     }
                     Some((i, _)) => {
-                        end = *i;
+                        end = i;
                         break;
                     }
                     None => {
@@ -951,8 +941,8 @@ impl<'a> Tokenizer<'a> {
     }
 
     /// Whether a less.js variable / property name (`[\w-]+`) starts here (`is_less_name_start`)
-    pub(crate) fn is_start_of_less_name(&mut self) -> bool {
-        matches!(self.state.chars.peek(), Some((_, c)) if is_less_name_start(*c))
+    pub(crate) fn is_start_of_less_name(&self) -> bool {
+        matches!(self.state.chars.peek(), Some((_, c)) if is_less_name_start(c))
     }
 
     /// `{` <less name> `}` next (the `@` / `$` already consumed); nothing is consumed.
@@ -985,7 +975,7 @@ impl<'a> Tokenizer<'a> {
         loop {
             match self.state.chars.peek() {
                 Some((_, c))
-                    if c.is_ascii_alphanumeric() || *c == b'-' || *c == b'_' || !c.is_ascii() =>
+                    if c.is_ascii_alphanumeric() || c == b'-' || c == b'_' || !c.is_ascii() =>
                 {
                     self.state.chars.next();
                 }
@@ -994,7 +984,7 @@ impl<'a> Tokenizer<'a> {
                     self.scan_escape(/* backslash_consumed */ false)?;
                 }
                 Some((i, _)) => {
-                    end = *i;
+                    end = i;
                     break;
                 }
                 None => {
@@ -1088,7 +1078,7 @@ impl<'a> Tokenizer<'a> {
             }
             Some(..) if self.syntax == Syntax::Less => Ok(false),
             Some((i, _)) => {
-                Err(Error { kind: ErrorKind::InvalidUrl, span: Span { start: *i, end: *i + 1 } })
+                Err(Error { kind: ErrorKind::InvalidUrl, span: Span { start: i, end: i + 1 } })
             }
             None => Err(self.build_eof_error()),
         }
@@ -1187,7 +1177,7 @@ impl<'a> Tokenizer<'a> {
         loop {
             match self.state.chars.peek() {
                 Some((_, c))
-                    if c.is_ascii_alphanumeric() || *c == b'-' || *c == b'_' || !c.is_ascii() =>
+                    if c.is_ascii_alphanumeric() || c == b'-' || c == b'_' || !c.is_ascii() =>
                 {
                     self.state.chars.next();
                 }
@@ -1196,7 +1186,7 @@ impl<'a> Tokenizer<'a> {
                     self.scan_escape(/* backslash_consumed */ false)?;
                 }
                 Some((i, _)) => {
-                    end = *i;
+                    end = i;
                     break;
                 }
                 None => {
@@ -1686,13 +1676,13 @@ impl<'a> Tokenizer<'a> {
     }
 
     #[inline]
-    pub(crate) fn is_start_of_ident(&mut self) -> bool {
+    pub(crate) fn is_start_of_ident(&self) -> bool {
         match self.state.chars.peek() {
-            Some((_, c)) if is_start_of_ident(*c) => true,
+            Some((_, c)) if is_start_of_ident(c) => true,
             Some((_, b'-')) => {
                 let mut chars = self.state.chars.clone();
                 chars.next();
-                matches!(chars.peek(), Some((_, c)) if is_start_of_ident(*c))
+                matches!(chars.peek(), Some((_, c)) if is_start_of_ident(c))
             }
             _ => false,
         }
@@ -1701,12 +1691,12 @@ impl<'a> Tokenizer<'a> {
     /// Whether `c`, the byte after `@` / `$` (`chars` positioned after it), starts a variable name:
     /// a CSS ident whose leading `-` needs an ident start behind it (`@-webkit-*`; a lone `@-` is a
     /// delimiter), or in Less a `[\w-]+` name (`@3`, `$-`).
-    fn starts_var_name(&self, c: u8, chars: &mut Peekable<ByteIndices<'a>>) -> bool {
+    fn starts_var_name(&self, c: u8, chars: &ByteIndices<'a>) -> bool {
         if self.syntax == Syntax::Less {
             return is_less_name_start(c);
         }
         is_start_of_ident(c)
-            && (c != b'-' || matches!(chars.peek(), Some((_, c2)) if is_start_of_ident(*c2)))
+            && (c != b'-' || matches!(chars.peek(), Some((_, c2)) if is_start_of_ident(c2)))
     }
 
     pub(crate) fn is_start_of_url_string(&mut self) -> bool {
@@ -1720,6 +1710,33 @@ impl<'a> Tokenizer<'a> {
 fn is_less_name_start(c: u8) -> bool {
     is_start_of_ident(c) || c.is_ascii_digit()
 }
+
+/// A name code point (`[a-zA-Z0-9_-]` or non-ASCII); an escape is one too, but takes `scan_escape`.
+#[inline]
+fn is_name_byte(c: u8) -> bool {
+    BYTE_CLASS[c as usize] & NAME != 0
+}
+
+const NAME: u8 = 1;
+const WS: u8 = 2;
+
+/// [`is_name_byte`] and `u8::is_ascii_whitespace` as a table: one load instead of a chain of compares.
+static BYTE_CLASS: [u8; 256] = {
+    let mut table = [0; 256];
+    let mut c = 0;
+    while c < 256 {
+        #[expect(clippy::cast_possible_truncation, reason = "`c < 256`")]
+        let b = c as u8;
+        if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || !b.is_ascii() {
+            table[c] |= NAME;
+        }
+        if b.is_ascii_whitespace() {
+            table[c] |= WS;
+        }
+        c += 1;
+    }
+    table
+};
 
 fn is_start_of_ident(c: u8) -> bool {
     c.is_ascii_alphabetic() || c == b'-' || c == b'_' || !c.is_ascii() || c == b'\\'
