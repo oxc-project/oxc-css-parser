@@ -713,6 +713,15 @@ impl<'a> Parser<'a> {
         self.try_parse(UnknownQualifiedRule::parse).ok()
     }
 
+    /// An `<ident-token>` glued to a `:` (not `::`) and then whitespace: `color: red`.
+    /// `PseudoClassSelector` rejects the whitespace, so no qualified rule starts here.
+    fn at_ident_colon_whitespace(&mut self) -> PResult<bool> {
+        let TokenWithSpan { token, span } = self.cursor.peek()?;
+        let rest = &self.source.as_bytes()[span.end as usize..];
+        Ok(matches!(token, Token::Ident(..))
+            && matches!(rest, [b':', next, ..] if next.is_ascii_whitespace()))
+    }
+
     /// The CSS Nesting `<style-block>` ambiguity: parse a qualified rule, falling
     /// back to a declaration when the `foo: bar` vs `foo { }` prelude is
     /// ambiguous. Returns the statement and whether it opened a block (for the
@@ -726,29 +735,37 @@ impl<'a> Parser<'a> {
         is_top_level: bool,
         prefer_rule_error: bool,
     ) -> PResult<(Statement<'a>, bool)> {
-        match self.try_parse(QualifiedRule::parse) {
-            Ok(rule) => Ok((Statement::QualifiedRule(rule), true)),
-            Err(error_rule) => match self.parse_statement_declaration() {
-                Ok(decl) => {
-                    // Only Scss/Sass produce `SassNestingDeclaration`; in CSS this is
-                    // always `false`, matching the previous per-syntax behavior.
-                    let is_block_element = matches!(
-                        decl.value.last(),
-                        Some(ComponentValue::SassNestingDeclaration(..))
-                    );
-                    if is_top_level {
-                        self.recoverable_errors
-                            .push(Error { kind: ErrorKind::TopLevelDeclaration, span: decl.span });
-                    }
-                    Ok((Statement::Declaration(decl), is_block_element))
+        // The common `color: red` is no selector, as a pseudo-class takes no whitespace after its `:`.
+        // Skip that rule attempt where its error goes unused.
+        let error_rule = if !prefer_rule_error && self.at_ident_colon_whitespace()? {
+            None
+        } else {
+            match self.try_parse(QualifiedRule::parse) {
+                Ok(rule) => return Ok((Statement::QualifiedRule(rule), true)),
+                Err(error) => Some(error),
+            }
+        };
+        match self.parse_statement_declaration() {
+            Ok(decl) => {
+                // Only Scss/Sass produce `SassNestingDeclaration`; in CSS this is
+                // always `false`, matching the previous per-syntax behavior.
+                let is_block_element =
+                    matches!(decl.value.last(), Some(ComponentValue::SassNestingDeclaration(..)));
+                if is_top_level {
+                    self.recoverable_errors
+                        .push(Error { kind: ErrorKind::TopLevelDeclaration, span: decl.span });
                 }
-                Err(error_decl) => {
-                    if let Some(rule) = self.try_declaration_shaped_rule(&error_decl) {
-                        return Ok((Statement::UnknownQualifiedRule(rule), true));
-                    }
-                    Err(if prefer_rule_error { error_rule } else { error_decl })
+                Ok((Statement::Declaration(decl), is_block_element))
+            }
+            Err(error_decl) => {
+                if let Some(rule) = self.try_declaration_shaped_rule(&error_decl) {
+                    return Ok((Statement::UnknownQualifiedRule(rule), true));
                 }
-            },
+                Err(match error_rule {
+                    Some(error_rule) if prefer_rule_error => error_rule,
+                    _ => error_decl,
+                })
+            }
         }
     }
 
