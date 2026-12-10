@@ -796,7 +796,7 @@ impl<'a> Parser<'a> {
                 }
                 Token::Dot(..) | Token::NumberSign(..) if self.syntax == Syntax::Less => {
                     if let Ok(mixin) = self.try_parse(Parser::parse_less_anonymous_mixin) {
-                        values.push(ComponentValue::LessAnonymousMixin(mixin));
+                        values.push(ComponentValue::LessAnonymousMixin(self.alloc(mixin)));
                     } else if let Ok(value) = self.try_parse(ComponentValue::parse) {
                         values.push(value);
                     } else {
@@ -1300,10 +1300,8 @@ impl<'a> Parse<'a> for Url<'a> {
             let span = Span { start: prefix_start, end };
             Ok(Url { name, value: Some(UrlValue::Str(value)), modifiers, span })
         } else if let Ok(value) = input.try_parse(UrlRaw::parse) {
-            let span = Span {
-                start: prefix_start,
-                end: value.span.end + 1, // `)` is consumed, but span excludes it
-            };
+            // The scan consumed the `)`, past any padding before it (`url( a )`)
+            let span = Span { start: prefix_start, end: input.cursor.tokenizer.current_offset() };
             Ok(Url { name, value: Some(UrlValue::Raw(value)), modifiers: input.vec(), span })
         } else {
             match input.syntax {
@@ -1312,10 +1310,9 @@ impl<'a> Parse<'a> for Url<'a> {
                 }
                 Syntax::Scss | Syntax::Sass => {
                     let value = input.parse::<SassInterpolatedUrl>()?;
-                    let span = Span {
-                        start: prefix_start,
-                        end: value.span.end + 1, // `)` is consumed, but span excludes it
-                    };
+                    // The scan consumed the `)`, past any padding before it
+                    let span =
+                        Span { start: prefix_start, end: input.cursor.tokenizer.current_offset() };
                     Ok(Url {
                         name,
                         value: Some(UrlValue::SassInterpolated(value)),
