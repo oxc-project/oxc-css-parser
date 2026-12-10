@@ -20,7 +20,7 @@ pub mod token;
 /// scanning byte-by-byte consumes whole code points and never stops mid-char.
 ///
 /// An index into the whole source rather than a `Peekable` iterator:
-/// a peek is a load, a lookahead is `peek_at`, and a clone is two words.
+/// a peek is a load, a lookahead is `peek_at`, and a clone copies a slice and an offset.
 #[derive(Clone)]
 struct ByteIndices<'a> {
     bytes: &'a [u8],
@@ -183,6 +183,7 @@ impl<'a> Tokenizer<'a> {
 
     /// Resume lexing at `offset`, an ASCII position inside the token last lexed.
     pub(crate) fn rewind_to(&mut self, offset: u32) {
+        debug_assert!(offset as usize <= self.state.chars.bytes.len());
         self.state.chars.offset = offset;
     }
 
@@ -1720,7 +1721,8 @@ fn is_name_byte(c: u8) -> bool {
 const NAME: u8 = 1;
 const WS: u8 = 2;
 
-/// [`is_name_byte`] and `u8::is_ascii_whitespace` as a table: one load instead of a chain of compares.
+/// Name code points (`NAME`: `[a-zA-Z0-9_-]` or non-ASCII) and `u8::is_ascii_whitespace` (`WS`) as a table:
+/// one load instead of a chain of compares.
 static BYTE_CLASS: [u8; 256] = {
     let mut table = [0; 256];
     let mut c = 0;
