@@ -84,6 +84,18 @@ The only place a dialect line is relaxed.
 - `src/ast_generated.rs`: span accessors, hand-maintained since the proc-macro derives were removed.
   A new node or variant needs its accessor here.
 
+### Skipping a speculative parse
+
+`try_parse` backtracks by restoring the tokenizer, so every failed attempt lexes its tokens again.
+A perf change that skips an attempt bound to fail:
+
+- Skips it only where the skipped grammar provably fails, naming the rule that rejects the input,
+  and runs the rest of the usual order unchanged, so the result is the same by construction
+- Never decides it by mirroring another layer (a byte scan for strings, escapes or comments,
+  or one grammar guessing where another ends): the two drift apart, and only the AST changes, silently
+- Pins the boundary with a test of the statement kinds (`tests/raw_prelude.rs`):
+  `tests/ast/**` only asserts a clean parse, and a wrong skip usually still parses cleanly
+
 ## Testing
 
 | Command | Covers |
