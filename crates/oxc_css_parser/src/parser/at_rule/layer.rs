@@ -27,7 +27,11 @@ impl<'a> Parse<'a> for LayerNames<'a> {
         if let Some(last) = names.last() {
             span.end = last.span.end;
         }
-        Ok(LayerNames { span, names, comma_spans })
+        Ok(LayerNames {
+            span,
+            names: names.into_arena_slice(),
+            comma_spans: comma_spans.into_arena_slice(),
+        })
     }
 }
 
@@ -65,6 +69,6 @@ impl<'a> Parse<'a> for LayerName<'a> {
         }
 
         let span = Span { start, end };
-        Ok(LayerName { span, idents })
+        Ok(LayerName { span, idents: idents.into_arena_slice() })
     }
 }

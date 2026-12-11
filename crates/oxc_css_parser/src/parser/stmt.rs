@@ -1,5 +1,5 @@
 use super::{
-    Parser,
+    Parser, drain_to_arena,
     state::{LESS_CTX_CUSTOM_PROPERTY, ParserState, QualifiedRuleContext},
 };
 use crate::{
@@ -57,7 +57,7 @@ impl<'a> Parse<'a> for Declaration<'a> {
         {
             let span = token.span;
             input.cursor.bump()?;
-            InterpolableIdent::Literal(Ident { name: raw, raw, span })
+            InterpolableIdent::Literal(Ident { name: raw, span })
         } else {
             input
                 .with_state(ParserState {
@@ -73,9 +73,9 @@ impl<'a> Parse<'a> for Declaration<'a> {
             && name.span().end == span.start
         {
             input.cursor.bump()?;
-            Some('*')
+            true
         } else {
-            None
+            false
         };
 
         // Less property merge (`prop+: v`, `prop+_: v`). In Css the `+` is
@@ -182,12 +182,12 @@ impl<'a> Parse<'a> for Declaration<'a> {
         };
         Ok(Declaration {
             name,
-            name_prefix: name_prefix_start.map(|_| '*'),
+            name_prefix: name_prefix_start.is_some(),
             name_suffix,
             colon_span,
-            value,
+            value: value.into_arena_slice(),
             value_is_raw,
-            important,
+            important: important.map(|important| input.alloc(important)),
             less_property_merge,
             span,
         })
@@ -355,7 +355,7 @@ impl<'a> Parser<'a> {
             return Err(Error { kind: ErrorKind::ExpectRule, span: Span { start, end } });
         }
         let raw = &self.source[start as usize..end as usize];
-        Ok(InterpolableIdent::Literal(Ident { name: raw, raw, span: Span { start, end } }))
+        Ok(InterpolableIdent::Literal(Ident { name: raw, span: Span { start, end } }))
     }
 
     /// The typed `<declaration-value>` and its `!important`.
@@ -481,7 +481,7 @@ impl<'a> Parse<'a> for SimpleBlock<'a> {
             } else {
                 let offset = input.cursor.peek()?.span.start;
                 return Ok(SimpleBlock {
-                    statements: input.vec(),
+                    statements: &[],
                     span: Span { start: offset, end: offset },
                 });
             }
@@ -550,7 +550,13 @@ impl<'a> Parser<'a> {
         &mut self,
         stop_at_top_level_brace: bool,
     ) -> PResult<oxc_allocator::Vec<'a, ComponentValue<'a>>> {
-        let mut values = self.vec_with_capacity(3);
+        let start = self.value_scratch.len();
+        let result = self.push_declaration_value_tokens(stop_at_top_level_brace);
+        drain_to_arena(&mut self.value_scratch, start, result, self.allocator)
+            .map(|(list, ())| list)
+    }
+
+    fn push_declaration_value_tokens(&mut self, stop_at_top_level_brace: bool) -> PResult<()> {
         let mut pairs = Vec::with_capacity(1);
         // Span of the outermost currently-open pair (kept in sync with `pairs`
         // going empty↔non-empty), so the EOF parse error can point at the
@@ -601,7 +607,8 @@ impl<'a> Parser<'a> {
                 // the string after each `#{...}`, so consuming its
                 // tokens as a plain stream would lex the rest wrongly.
                 Token::StrTemplate(..) => {
-                    values.push(ComponentValue::InterpolableStr(self.parse()?));
+                    let value = ComponentValue::InterpolableStr(self.parse()?);
+                    self.value_scratch.push(value);
                     continue;
                 }
                 token => {
@@ -630,9 +637,10 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
-            values.push(ComponentValue::TokenWithSpan(self.cursor.bump()?));
+            let value = ComponentValue::TokenWithSpan(self.cursor.bump()?);
+            self.value_scratch.push(value);
         }
-        Ok(values)
+        Ok(())
     }
 
     // The typed form of `<declaration-value>`: a list of `<component-value>` up to
@@ -640,7 +648,13 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_declaration_value(
         &mut self,
     ) -> PResult<oxc_allocator::Vec<'a, ComponentValue<'a>>> {
-        let mut values = self.vec_with_capacity(3);
+        let start = self.value_scratch.len();
+        let result = self.push_declaration_value();
+        drain_to_arena(&mut self.value_scratch, start, result, self.allocator)
+            .map(|(list, ())| list)
+    }
+
+    fn push_declaration_value(&mut self) -> PResult<()> {
         loop {
             match &self.cursor.peek()?.token {
                 Token::RBrace(..)
@@ -656,15 +670,15 @@ impl<'a> Parser<'a> {
                         ComponentValue::SassNestingDeclaration(..)
                             if matches!(self.syntax, Syntax::Scss | Syntax::Sass) =>
                         {
-                            values.push(value);
+                            self.value_scratch.push(value);
                             break;
                         }
-                        _ => values.push(value),
+                        _ => self.value_scratch.push(value),
                     }
                 }
             }
         }
-        Ok(values)
+        Ok(())
     }
 
     /// In a `@keyframes` body, an ident may start a keyframe block (`from {`)
@@ -801,11 +815,13 @@ impl<'a> Parser<'a> {
     // (CSS Syntax `<block-contents>`; `is_top_level` selects the `<stylesheet>`
     // rule-list, where a declaration is a `TopLevelDeclaration` error except in Less).
     // https://drafts.csswg.org/css-syntax-3/#consume-block-contents
-    fn parse_statements(
-        &mut self,
-        is_top_level: bool,
-    ) -> PResult<oxc_allocator::Vec<'a, Statement<'a>>> {
-        let mut statements = self.vec_with_capacity(1);
+    fn parse_statements(&mut self, is_top_level: bool) -> PResult<&'a [Statement<'a>]> {
+        let start = self.statement_scratch.len();
+        let result = self.push_statements(is_top_level);
+        drain_to_arena(&mut self.statement_scratch, start, result, self.allocator)
+            .map(|(list, ())| list.into_arena_slice())
+    }
+    fn push_statements(&mut self, is_top_level: bool) -> PResult<()> {
         loop {
             // Set true for braced blocks AND `${}` placeholder statements: both
             // make the trailing terminator optional. A placeholder substitutes a
@@ -822,31 +838,31 @@ impl<'a> Parser<'a> {
                                 let (stmt, is_block) =
                                     self.parse_keyframe_block_or_declaration()?;
                                 is_block_element = is_block;
-                                statements.push(stmt);
+                                self.statement_scratch.push(stmt);
                             } else {
                                 let (stmt, is_block) =
                                     self.parse_rule_or_declaration(is_top_level, is_top_level)?;
                                 is_block_element = is_block;
-                                statements.push(stmt);
+                                self.statement_scratch.push(stmt);
                             }
                         }
                         Syntax::Scss | Syntax::Sass => {
                             if let Ok(sass_var_decl) =
                                 self.try_parse(SassVariableDeclaration::parse)
                             {
-                                statements.push(Statement::SassVariableDeclaration(
+                                self.statement_scratch.push(Statement::SassVariableDeclaration(
                                     self.alloc(sass_var_decl),
                                 ));
                             } else if self.state.in_keyframes_at_rule {
                                 let (stmt, is_block) =
                                     self.parse_keyframe_block_or_declaration()?;
                                 is_block_element = is_block;
-                                statements.push(stmt);
+                                self.statement_scratch.push(stmt);
                             } else {
                                 let (stmt, is_block) =
                                     self.parse_rule_or_declaration(is_top_level, is_top_level)?;
                                 is_block_element = is_block;
-                                statements.push(stmt);
+                                self.statement_scratch.push(stmt);
                             }
                         }
                         Syntax::Less => {
@@ -861,22 +877,23 @@ impl<'a> Parser<'a> {
                             if is_keyframe_keyword
                                 && let Ok(block) = self.try_parse(KeyframeBlock::parse)
                             {
-                                statements.push(Statement::KeyframeBlock(block));
+                                self.statement_scratch.push(Statement::KeyframeBlock(block));
                                 is_block_element = true;
                             } else if let Ok(stmt) =
                                 self.try_parse(Parser::parse_less_qualified_rule)
                             {
-                                statements.push(stmt);
+                                self.statement_scratch.push(stmt);
                                 is_block_element = true;
                             } else if let Ok(decl) =
                                 // less.js parses root-level declarations and
                                 // only rejects them at eval time.
                                 self.try_parse(Declaration::parse)
                             {
-                                statements.push(Statement::Declaration(decl));
+                                self.statement_scratch.push(Statement::Declaration(decl));
                             } else if self.state.in_keyframes_at_rule {
                                 // timeline ranges (`entry 0%`), or an unknown keyframe selector error
-                                statements.push(Statement::KeyframeBlock(self.parse()?));
+                                let stmt = Statement::KeyframeBlock(self.parse()?);
+                                self.statement_scratch.push(stmt);
                                 is_block_element = true;
                             } else {
                                 let fn_call = self.parse::<Function>()?;
@@ -884,7 +901,7 @@ impl<'a> Parser<'a> {
                                     fn_call.args.last(),
                                     Some(ComponentValue::LessDetachedRuleset(..))
                                 );
-                                statements.push(Statement::LessFunctionCall(fn_call));
+                                self.statement_scratch.push(Statement::LessFunctionCall(fn_call));
                             }
                         }
                     }
@@ -904,9 +921,9 @@ impl<'a> Parser<'a> {
                         is_block_element = true;
                         Statement::LessMixinDefinition(self.alloc(mixin_def))
                     } else {
-                        self.parse().map(Statement::LessMixinCall)?
+                        self.parse().map(|call| Statement::LessMixinCall(self.alloc(call)))?
                     };
-                    statements.push(stmt);
+                    self.statement_scratch.push(stmt);
                 }
                 // `5:-`, `20rem: 20rem` — less.js's ruleProperty regex (`[_a-zA-Z0-9-]+`)
                 // allows digit-led declaration names
@@ -916,13 +933,14 @@ impl<'a> Parser<'a> {
                         && self.source.as_bytes().get(span.end as usize) == Some(&b':') =>
                 {
                     let decl = self.parse_style_rule_declaration()?;
-                    statements.push(Statement::Declaration(decl));
+                    self.statement_scratch.push(Statement::Declaration(decl));
                 }
                 // Css takes every remaining lead token through `parse_css_statement` below.
                 Token::Dot(..) | Token::Hash(..)
                     if self.syntax != Syntax::Css && !self.state.in_keyframes_at_rule =>
                 {
-                    statements.push(Statement::QualifiedRule(self.parse()?));
+                    let stmt = Statement::QualifiedRule(self.parse()?);
+                    self.statement_scratch.push(stmt);
                     is_block_element = true;
                 }
                 Token::Ampersand(..)
@@ -942,7 +960,7 @@ impl<'a> Parser<'a> {
                         if self.syntax == Syntax::Less {
                             match self.try_parse(Parser::parse_less_qualified_rule) {
                                 Ok(stmt) => {
-                                    statements.push(stmt);
+                                    self.statement_scratch.push(stmt);
                                     is_block_element = true;
                                 }
                                 // less.js parses a root declaration (ident-led path above)
@@ -950,24 +968,27 @@ impl<'a> Parser<'a> {
                                 Err(rule_err) if is_top_level => return Err(rule_err),
                                 Err(_) => {
                                     let decl = self.parse_style_rule_declaration()?;
-                                    statements.push(Statement::Declaration(decl));
+                                    self.statement_scratch.push(Statement::Declaration(decl));
                                 }
                             }
                         } else {
                             let (stmt, is_block) =
                                 self.parse_rule_or_declaration(is_top_level, is_top_level)?;
                             is_block_element = is_block;
-                            statements.push(stmt);
+                            self.statement_scratch.push(stmt);
                         }
                     } else if self.syntax == Syntax::Less {
                         if let Ok(extend_rule) = self.try_parse(LessExtendRule::parse) {
-                            statements.push(Statement::LessExtendRule(extend_rule));
+                            self.statement_scratch
+                                .push(Statement::LessExtendRule(self.alloc(extend_rule)));
                         } else {
-                            statements.push(self.parse_less_qualified_rule()?);
+                            let stmt = self.parse_less_qualified_rule()?;
+                            self.statement_scratch.push(stmt);
                             is_block_element = true;
                         }
                     } else {
-                        statements.push(Statement::QualifiedRule(self.parse()?));
+                        let stmt = Statement::QualifiedRule(self.parse()?);
+                        self.statement_scratch.push(stmt);
                         is_block_element = true;
                     }
                 }
@@ -975,7 +996,7 @@ impl<'a> Parser<'a> {
                     Syntax::Css => {
                         let at_rule = self.parse::<AtRule>()?;
                         is_block_element = at_rule.block.is_some();
-                        statements.push(Statement::AtRule(at_rule));
+                        self.statement_scratch.push(Statement::AtRule(self.alloc(at_rule)));
                     }
                     Syntax::Scss | Syntax::Sass => {
                         let at_keyword_name =
@@ -983,7 +1004,7 @@ impl<'a> Parser<'a> {
                         match &*at_keyword_name {
                             "if" => {
                                 let sass_if_at_rule = self.parse()?;
-                                statements
+                                self.statement_scratch
                                     .push(Statement::SassIfAtRule(self.alloc(sass_if_at_rule)));
                                 is_block_element = true;
                             }
@@ -996,7 +1017,7 @@ impl<'a> Parser<'a> {
                             _ => {
                                 let at_rule = self.parse::<AtRule>()?;
                                 is_block_element = at_rule.block.is_some();
-                                statements.push(Statement::AtRule(at_rule));
+                                self.statement_scratch.push(Statement::AtRule(self.alloc(at_rule)));
                             }
                         }
                     }
@@ -1008,15 +1029,15 @@ impl<'a> Parser<'a> {
                                 less_variable_declaration.value,
                                 ComponentValue::LessDetachedRuleset(..)
                             );
-                            statements.push(Statement::LessVariableDeclaration(
+                            self.statement_scratch.push(Statement::LessVariableDeclaration(
                                 self.alloc(less_variable_declaration),
                             ));
                         } else if let Ok(variable_call) = self.try_parse(LessVariableCall::parse) {
-                            statements.push(Statement::LessVariableCall(variable_call));
+                            self.statement_scratch.push(Statement::LessVariableCall(variable_call));
                         } else {
                             let at_rule = self.parse::<AtRule>()?;
                             is_block_element = at_rule.block.is_some();
-                            statements.push(Statement::AtRule(at_rule));
+                            self.statement_scratch.push(Statement::AtRule(self.alloc(at_rule)));
                         }
                     }
                 },
@@ -1041,18 +1062,19 @@ impl<'a> Parser<'a> {
                     if self.placeholder_starts_qualified_rule(ph_end)
                         && let Ok(rule) = self.try_parse(QualifiedRule::parse)
                     {
-                        statements.push(Statement::QualifiedRule(rule));
+                        self.statement_scratch.push(Statement::QualifiedRule(rule));
                         is_block_element = true;
                     } else if self.placeholder_starts_declaration(ph_end)
                         && let Ok(declaration) = self.try_parse(Declaration::parse)
                     {
                         // Reached only via the placeholder token above, so this
                         // is the `${foo}: ${bar}` form (placeholder-led property name).
-                        statements.push(Statement::Declaration(declaration));
+                        self.statement_scratch.push(Statement::Declaration(declaration));
                         is_block_element = true;
                     } else {
                         let (placeholder, span) = self.cursor.expect_placeholder()?;
-                        statements.push(Statement::Placeholder((placeholder, span).into()));
+                        self.statement_scratch
+                            .push(Statement::Placeholder((placeholder, span).into()));
                         is_block_element = true;
                     }
                 }
@@ -1061,12 +1083,14 @@ impl<'a> Parser<'a> {
                 Token::Percent(..)
                     if matches!(self.syntax, Syntax::Scss | Syntax::Sass | Syntax::Css) =>
                 {
-                    statements.push(Statement::QualifiedRule(self.parse()?));
+                    let stmt = Statement::QualifiedRule(self.parse()?);
+                    self.statement_scratch.push(stmt);
                     is_block_element = true;
                 }
                 Token::DollarVar(..) if matches!(self.syntax, Syntax::Scss | Syntax::Sass) => {
                     let declaration = self.parse()?;
-                    statements.push(Statement::SassVariableDeclaration(self.alloc(declaration)));
+                    self.statement_scratch
+                        .push(Statement::SassVariableDeclaration(self.alloc(declaration)));
                 }
                 Token::DollarVar(..) if self.syntax == Syntax::Css => {
                     // Prefer the typed postcss-simple-vars node for an exact
@@ -1075,12 +1099,12 @@ impl<'a> Parser<'a> {
                     // statement a raw-prelude rule, use the general Css
                     // rule/declaration disambiguation instead.
                     if let Ok(declaration) = self.try_parse(PostcssSimpleVarDeclaration::parse) {
-                        statements
+                        self.statement_scratch
                             .push(Statement::PostcssSimpleVarDeclaration(self.alloc(declaration)));
                     } else {
                         let (stmt, is_block) = self.parse_css_statement(is_top_level)?;
                         is_block_element = is_block;
-                        statements.push(stmt);
+                        self.statement_scratch.push(stmt);
                     }
                 }
                 // Indented-syntax shorthands: `=name` defines a mixin
@@ -1099,12 +1123,12 @@ impl<'a> Parser<'a> {
                         })
                         .parse::<SimpleBlock>()?;
                     let span = Span { start: eq_span.start, end: block.span.end };
-                    statements.push(Statement::AtRule(AtRule {
-                        name: Ident { name: "mixin", raw: "=", span: eq_span },
+                    self.statement_scratch.push(Statement::AtRule(self.alloc(AtRule {
+                        name: Ident { name: "mixin", span: eq_span },
                         prelude: Some(AtRulePrelude::SassMixin(self.alloc(prelude))),
                         block: Some(block),
                         span,
-                    }));
+                    })));
                     is_block_element = true;
                 }
                 Token::Plus(..)
@@ -1131,42 +1155,48 @@ impl<'a> Parser<'a> {
                     let end = block.as_ref().map_or(prelude.span.end, |block| block.span.end);
                     let span = Span { start: plus_span.start, end };
                     is_block_element = block.is_some();
-                    statements.push(Statement::AtRule(AtRule {
-                        name: Ident { name: "include", raw: "+", span: plus_span },
+                    self.statement_scratch.push(Statement::AtRule(self.alloc(AtRule {
+                        name: Ident { name: "include", span: plus_span },
                         prelude: Some(AtRulePrelude::SassInclude(self.alloc(prelude))),
                         block,
                         span,
-                    }));
+                    })));
                 }
                 Token::GreaterThan(..) | Token::Plus(..) | Token::Tilde(..) | Token::BarBar(..)
                     if self.syntax != Syntax::Css =>
                 {
                     if self.syntax == Syntax::Less {
-                        statements.push(self.parse_less_qualified_rule()?);
+                        let stmt = self.parse_less_qualified_rule()?;
+                        self.statement_scratch.push(stmt);
                     } else {
-                        statements.push(Statement::QualifiedRule(self.parse()?));
+                        let stmt = Statement::QualifiedRule(self.parse()?);
+                        self.statement_scratch.push(stmt);
                     }
                     is_block_element = true;
                 }
                 Token::DollarLBraceVar(..) if self.syntax == Syntax::Less => {
-                    statements.push(self.parse().map(Statement::Declaration)?);
+                    let stmt = self.parse().map(Statement::Declaration)?;
+                    self.statement_scratch.push(stmt);
                 }
                 Token::At(..) if matches!(self.syntax, Syntax::Scss | Syntax::Sass) => {
                     let unknown_sass_at_rule = self.parse::<UnknownSassAtRule>()?;
                     is_block_element = unknown_sass_at_rule.block.is_some();
-                    statements.push(Statement::UnknownSassAtRule(self.alloc(unknown_sass_at_rule)));
+                    self.statement_scratch
+                        .push(Statement::UnknownSassAtRule(self.alloc(unknown_sass_at_rule)));
                 }
                 Token::Percentage(..)
                     if self.state.in_keyframes_at_rule
                         || self.state.sass_ctx & super::state::SASS_CTX_ALLOW_KEYFRAME_BLOCK
                             != 0 =>
                 {
-                    statements.push(Statement::KeyframeBlock(self.parse()?));
+                    let stmt = Statement::KeyframeBlock(self.parse()?);
+                    self.statement_scratch.push(stmt);
                     is_block_element = true;
                 }
                 // Outside `@keyframes`, a Less percentage is a selector (`@f: { 50% {} }`)
                 Token::Percentage(..) if self.syntax == Syntax::Less => {
-                    statements.push(self.parse_less_qualified_rule()?);
+                    let stmt = self.parse_less_qualified_rule()?;
+                    self.statement_scratch.push(stmt);
                     is_block_element = true;
                 }
                 Token::RBrace(..) | Token::Eof(..) | Token::Dedent(..) => break,
@@ -1180,12 +1210,12 @@ impl<'a> Parser<'a> {
                     let start = span.start;
                     let block = self.parse::<SimpleBlock>()?;
                     let selector = SelectorList {
-                        selectors: self.vec(),
-                        comma_spans: self.vec(),
+                        selectors: &[],
+                        comma_spans: &[],
                         span: Span { start, end: start },
                     };
                     let span = Span { start, end: block.span.end };
-                    statements.push(Statement::QualifiedRule(QualifiedRule {
+                    self.statement_scratch.push(Statement::QualifiedRule(QualifiedRule {
                         span,
                         selector,
                         block,
@@ -1199,7 +1229,7 @@ impl<'a> Parser<'a> {
                 _ if self.syntax == Syntax::Css && !self.state.in_keyframes_at_rule => {
                     let (stmt, is_block) = self.parse_css_statement(is_top_level)?;
                     is_block_element = is_block;
-                    statements.push(stmt);
+                    self.statement_scratch.push(stmt);
                 }
                 _ => {
                     return Err(Error {
@@ -1241,7 +1271,7 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        Ok(statements)
+        Ok(())
     }
 
     /// Whether a statement-position `${}` placeholder (ending at byte `from`)

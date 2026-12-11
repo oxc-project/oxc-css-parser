@@ -264,7 +264,11 @@ impl<'a> Parse<'a> for MediaQueryList<'a> {
             let index = queries.len() - 1;
             queries.get_unchecked(index).span().end
         };
-        Ok(MediaQueryList { span, queries, comma_spans })
+        Ok(MediaQueryList {
+            span,
+            queries: queries.into_arena_slice(),
+            comma_spans: comma_spans.into_arena_slice(),
+        })
     }
 }
 
@@ -283,7 +287,7 @@ impl<'a> Parse<'a> for MediaQueryWithType<'a> {
             }
         };
         let media_type = input.parse::<InterpolableIdent>()?;
-        if let InterpolableIdent::Literal(Ident { name, span, .. }) = &media_type
+        if let InterpolableIdent::Literal(Ident { name, span }) = &media_type
             && (name.eq_ignore_ascii_case("only")
                 || name.eq_ignore_ascii_case("not")
                 || name.eq_ignore_ascii_case("and")
@@ -337,7 +341,7 @@ impl<'a> Parser<'a> {
             let span = token.span;
             return Ok(MediaInParens {
                 kind: MediaInParensKind::GeneralEnclosed(TokenSeq {
-                    tokens: self.vec1(token),
+                    tokens: self.vec1(token).into_arena_slice(),
                     span,
                 }),
                 span,
@@ -356,7 +360,10 @@ impl<'a> Parser<'a> {
         if self.cursor.peek()?.is_ident_name_eq_ignore_ascii_case(self.source, "not") {
             let media_not = self.parse::<MediaNot>()?;
             let span = media_not.span;
-            Ok(MediaCondition { conditions: self.vec1(MediaConditionKind::Not(media_not)), span })
+            Ok(MediaCondition {
+                conditions: self.vec1(MediaConditionKind::Not(media_not)).into_arena_slice(),
+                span,
+            })
         } else {
             let first = if after_logic_keyword {
                 self.parse_media_in_parens_after_logic()?
@@ -395,7 +402,7 @@ impl<'a> Parser<'a> {
             if let Some(last) = conditions.last() {
                 span.end = last.span().end;
             }
-            Ok(MediaCondition { span, conditions })
+            Ok(MediaCondition { span, conditions: conditions.into_arena_slice() })
         }
     }
 
@@ -506,7 +513,7 @@ impl<'a> Parser<'a> {
                 let (_, Span { end, .. }) = self.cursor.expect_r_paren()?;
                 Ok(MediaQuery::Function(Function {
                     name: FunctionName::Ident(name),
-                    args,
+                    args: args.into_arena_slice(),
                     span: Span { start: mq_span.start, end },
                 }))
             }

@@ -31,7 +31,12 @@ impl<'a> Parse<'a> for KeyframeBlock<'a> {
             .parse::<SimpleBlock>()?;
 
         let span = Span { start, end: block.span.end };
-        Ok(KeyframeBlock { span, selectors, comma_spans, block })
+        Ok(KeyframeBlock {
+            span,
+            selectors: selectors.into_arena_slice(),
+            comma_spans: comma_spans.into_arena_slice(),
+            block,
+        })
     }
 }
 

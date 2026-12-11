@@ -65,7 +65,7 @@ fn preserves_important_annotation_in_value() {
 fn variable_declaration_falls_back_to_raw_value() {
     let ss = parse_css("$a: */; $b: .foo > bar; $c: 1px !foo;");
     assert_eq!(ss.statements.len(), 3);
-    for statement in &ss.statements {
+    for statement in ss.statements {
         let Statement::PostcssSimpleVarDeclaration(decl) = statement else {
             panic!("expected postcss-simple-vars declaration, got {statement:?}");
         };

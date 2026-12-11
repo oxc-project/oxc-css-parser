@@ -75,7 +75,7 @@ pub(super) fn dimension_kind(unit_name: &str) -> DimensionKind {
 
 impl<'a> From<(token::Ident<'a>, Span)> for Ident<'a> {
     fn from((token, span): (token::Ident<'a>, Span)) -> Self {
-        Ident { name: token.raw, raw: token.raw, span }
+        Ident { name: token.raw, span }
     }
 }
 
@@ -85,7 +85,7 @@ impl<'a> From<(token::Placeholder<'a>, Span)> for Placeholder<'a> {
     }
 }
 
-impl<'a> TryFrom<(token::Number<'a>, Span)> for Number<'a> {
+impl<'a> TryFrom<(token::Number<'a>, Span)> for Number {
     type Error = Error;
 
     fn try_from((token, span): (token::Number<'a>, Span)) -> PResult<Self> {
@@ -93,6 +93,6 @@ impl<'a> TryFrom<(token::Number<'a>, Span)> for Number<'a> {
             .raw
             .parse()
             .map_err(|_| Error { kind: ErrorKind::InvalidNumber, span })
-            .map(|value| Self { value, raw: token.raw, span })
+            .map(|value| Self { span, value })
     }
 }

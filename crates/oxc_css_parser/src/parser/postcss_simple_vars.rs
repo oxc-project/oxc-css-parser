@@ -45,6 +45,12 @@ impl<'a> Parse<'a> for PostcssSimpleVarDeclaration<'a> {
         let end = value.last().map_or(colon_span.end, |v| v.span().end);
         let span = Span { start: name.span.start, end };
 
-        Ok(PostcssSimpleVarDeclaration { span, name, colon_span, value, value_is_raw })
+        Ok(PostcssSimpleVarDeclaration {
+            span,
+            name,
+            colon_span,
+            value: value.into_arena_slice(),
+            value_is_raw,
+        })
     }
 }

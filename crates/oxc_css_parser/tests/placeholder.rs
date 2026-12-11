@@ -108,9 +108,9 @@ fn placeholder_class_selector_name() {
     assert!(matches!(
         &compound.children[0],
         SimpleSelector::Class(ClassSelector {
-            name: InterpolableIdent::Placeholder(Placeholder { index: 2, .. }),
+            name: InterpolableIdent::Placeholder(placeholder),
             ..
-        })
+        }) if placeholder.index == 2
     ));
 }
 
@@ -128,9 +128,9 @@ fn placeholder_id_selector_name() {
     assert!(matches!(
         &compound.children[0],
         SimpleSelector::Id(IdSelector {
-            name: InterpolableIdent::Placeholder(Placeholder { index: 0, .. }),
+            name: InterpolableIdent::Placeholder(placeholder),
             ..
-        })
+        }) if placeholder.index == 0
     ));
 }
 
@@ -155,10 +155,7 @@ fn placeholder_attribute_selector_value() {
         .expect("expected attribute selector");
     assert!(matches!(
         &attr.value,
-        Some(AttributeSelectorValue::Ident(InterpolableIdent::Placeholder(Placeholder {
-            index: 0,
-            ..
-        })))
+        Some(AttributeSelectorValue::Ident(InterpolableIdent::Placeholder(placeholder))) if placeholder.index == 0
     ));
 }
 
@@ -239,7 +236,9 @@ fn placeholder_as_declaration_property_name() {
     let Statement::Declaration(decl) = &ss.statements[0] else {
         panic!("expected declaration");
     };
-    assert!(matches!(decl.name, InterpolableIdent::Placeholder(Placeholder { index: 0, .. })));
+    assert!(
+        matches!(&decl.name, InterpolableIdent::Placeholder(placeholder) if placeholder.index == 0)
+    );
     assert!(matches!(decl.value[0], ComponentValue::Placeholder(Placeholder { index: 1, .. })));
 
     // A trailing `;` is optional (`${foo}: ${bar}` with no `;`).
@@ -308,7 +307,7 @@ fn placeholders_interpolate_into_declaration_name() {
         panic!("expected interpolated name");
     };
     assert!(matches!(
-        name.elements.as_slice(),
+        name.elements,
         [
             SassInterpolatedIdentElement::Placeholder(Placeholder { index: 0, suffix: "-", .. }),
             SassInterpolatedIdentElement::Placeholder(Placeholder { index: 1, suffix: "", .. }),
@@ -316,7 +315,8 @@ fn placeholders_interpolate_into_declaration_name() {
     ));
 
     // A static part may lead.
-    let ss = parse("margin-`oxfmt_css_0`: 1rem;", Some(opts()));
+    let code = "margin-`oxfmt_css_0`: 1rem;";
+    let ss = parse(code, Some(opts()));
     let Statement::Declaration(decl) = &ss.statements[0] else {
         panic!("expected declaration");
     };
@@ -324,14 +324,11 @@ fn placeholders_interpolate_into_declaration_name() {
         panic!("expected interpolated name");
     };
     assert!(matches!(
-        name.elements.as_slice(),
+        name.elements,
         [
-            SassInterpolatedIdentElement::Static(InterpolableIdentStaticPart {
-                raw: "margin-",
-                ..
-            }),
+            SassInterpolatedIdentElement::Static(part),
             SassInterpolatedIdentElement::Placeholder(Placeholder { index: 0, .. }),
-        ]
+        ] if part.span.slice(code) == "margin-"
     ));
 }
 
@@ -353,11 +350,8 @@ fn placeholder_as_media_condition() {
         panic!("expected media-in-parens");
     };
     assert!(matches!(
-        in_parens.kind,
-        MediaInParensKind::Interpolation(InterpolableIdent::Placeholder(Placeholder {
-            index: 0,
-            ..
-        }))
+        &in_parens.kind,
+        MediaInParensKind::Interpolation(InterpolableIdent::Placeholder(placeholder)) if placeholder.index == 0
     ));
 }
 
@@ -375,11 +369,8 @@ fn placeholder_as_supports_condition() {
         panic!("expected supports-in-parens");
     };
     assert!(matches!(
-        in_parens.kind,
-        SupportsInParensKind::Interpolation(InterpolableIdent::Placeholder(Placeholder {
-            index: 0,
-            ..
-        }))
+        &in_parens.kind,
+        SupportsInParensKind::Interpolation(InterpolableIdent::Placeholder(placeholder)) if placeholder.index == 0
     ));
 }
 

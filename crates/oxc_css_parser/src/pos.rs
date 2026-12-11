@@ -5,6 +5,9 @@ use serde::Serialize;
 /// It counts by offset, so it's 0-based.
 ///
 /// Offsets are `u32` (matching oxc convention), so a larger source fails to parse (`ErrorKind::SourceTooLong`).
+///
+/// Offsets index the source with a leading BOM stripped, as the parser reads it.
+/// A node's raw text (an `Ident`'s, a `Str`'s with its quotes, a `Number`'s) is `span.slice(source)`.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 #[cfg_attr(feature = "serialize", derive(Serialize))]
 pub struct Span {

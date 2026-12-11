@@ -19,11 +19,9 @@ impl<'a> Parse<'a> for SupportsCondition<'a> {
             let condition = input.parse::<SupportsInParens>()?;
             let span = Span { start: keyword.span.start, end: condition.span().end };
             Ok(SupportsCondition {
-                conditions: input.vec1(SupportsConditionKind::Not(SupportsNot {
-                    span,
-                    keyword,
-                    condition,
-                })),
+                conditions: input
+                    .vec1(SupportsConditionKind::Not(SupportsNot { span, keyword, condition }))
+                    .into_arena_slice(),
                 span,
             })
         } else {
@@ -60,7 +58,7 @@ impl<'a> Parse<'a> for SupportsCondition<'a> {
             if let Some(last) = conditions.last() {
                 span.end = last.span().end;
             }
-            Ok(SupportsCondition { span, conditions })
+            Ok(SupportsCondition { span, conditions: conditions.into_arena_slice() })
         }
     }
 }
@@ -140,7 +138,7 @@ impl<'a> Parse<'a> for SupportsInParens<'a> {
                 // a mixed ident like `a#{b}` still needs parens or a function call, as in dart-sass.
                 let pure_interpolation = match &name {
                     InterpolableIdent::SassInterpolated(interpolation) => matches!(
-                        interpolation.elements.as_slice(),
+                        interpolation.elements,
                         [SassInterpolatedIdentElement::Expression(..)]
                     ),
                     InterpolableIdent::Placeholder(placeholder) => placeholder.suffix.is_empty(),

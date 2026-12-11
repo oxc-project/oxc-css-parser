@@ -1,4 +1,4 @@
-use super::Parser;
+use super::{Parser, drain_to_arena};
 use crate::{
     Parse, Syntax,
     ast::*,
@@ -338,10 +338,10 @@ impl<'a> Parse<'a> for AttributeSelector<'a> {
                     let end = name_span.end;
                     WqName {
                         name,
-                        prefix: Some(NsPrefix {
+                        prefix: Some(input.alloc(NsPrefix {
                             kind: Some(NsPrefixKind::Ident(ident)),
                             span: Span { start, end: bar_token_span.end },
-                        }),
+                        })),
                         span: Span { start, end },
                     }
                 } else {
@@ -357,12 +357,12 @@ impl<'a> Parse<'a> for AttributeSelector<'a> {
                 let end = name.span().end;
                 WqName {
                     name,
-                    prefix: Some(NsPrefix {
+                    prefix: Some(input.alloc(NsPrefix {
                         kind: Some(NsPrefixKind::Universal(NsPrefixUniversal {
                             span: asterisk_span,
                         })),
                         span: Span { start, end: bar_token_span.end },
-                    }),
+                    })),
                     span: Span { start, end },
                 }
             }
@@ -374,10 +374,10 @@ impl<'a> Parse<'a> for AttributeSelector<'a> {
                 let end = name.span().end;
                 WqName {
                     name,
-                    prefix: Some(NsPrefix {
+                    prefix: Some(input.alloc(NsPrefix {
                         kind: None,
                         span: Span { start, end: bar_token_span.end },
-                    }),
+                    })),
                     span: Span { start, end },
                 }
             }
@@ -469,7 +469,7 @@ impl<'a> Parse<'a> for AttributeSelector<'a> {
                     }
                     let end = tokens.last().map_or(start, |t| t.span.end);
                     Some(AttributeSelectorValue::TokenSeq(TokenSeq {
-                        tokens,
+                        tokens: tokens.into_arena_slice(),
                         span: Span { start, end },
                     }))
                 }
@@ -523,7 +523,7 @@ impl<'a> Parse<'a> for ClassSelector<'a> {
             let placeholder = token.placeholder(input.source).unwrap();
             let span = token.span;
             end = span.end;
-            InterpolableIdent::Placeholder((placeholder, span).into())
+            InterpolableIdent::Placeholder(input.alloc((placeholder, span).into()))
         } else if input.syntax == Syntax::Css {
             let (ident, ident_span) = input.cursor.expect_ident_without_ws_or_comments()?;
             end = ident_span.end;
@@ -543,139 +543,149 @@ impl<'a> Parse<'a> for ClassSelector<'a> {
 // <complex-selector> = <compound-selector> [ <combinator>? <compound-selector> ]*
 impl<'a> Parse<'a> for ComplexSelector<'a> {
     fn parse(input: &mut Parser<'a>) -> PResult<Self> {
-        let mut children = input.vec_with_capacity(3);
+        let start = input.complex_child_scratch.len();
+        let result = push_complex_selector_children(input);
+        let (children, span) =
+            drain_to_arena(&mut input.complex_child_scratch, start, result, input.allocator)?;
+        Ok(ComplexSelector { span, children: children.into_arena_slice() })
+    }
+}
 
-        let (span, first, mut is_previous_combinator) = if let Token::GreaterThan(..)
-        | Token::Plus(..)
-        | Token::Tilde(..)
-        | Token::BarBar(..) =
-            input.cursor.peek()?.token
-        {
-            let end = input.cursor.tokenizer.current_offset();
-            if let Some(combinator) = input.parse_combinator(end)? {
-                (combinator.span, ComplexSelectorChild::Combinator(combinator), true)
-            } else {
-                return Err(Error {
-                    kind: ErrorKind::ExpectSimpleSelector,
-                    span: input.cursor.bump()?.span,
-                });
-            }
+// Pushes a `ComplexSelector`'s children to `complex_child_scratch`, returning its span.
+fn push_complex_selector_children(input: &mut Parser<'_>) -> PResult<Span> {
+    let (span, first, mut is_previous_combinator) = if let Token::GreaterThan(..)
+    | Token::Plus(..)
+    | Token::Tilde(..)
+    | Token::BarBar(..) =
+        input.cursor.peek()?.token
+    {
+        let end = input.cursor.tokenizer.current_offset();
+        if let Some(combinator) = input.parse_combinator(end)? {
+            (combinator.span, ComplexSelectorChild::Combinator(combinator), true)
         } else {
-            let compound_selector = input.parse::<CompoundSelector>()?;
-            (
-                compound_selector.span,
-                ComplexSelectorChild::CompoundSelector(compound_selector),
-                false,
-            )
-        };
-        let Span { start, mut end } = span;
+            return Err(Error {
+                kind: ErrorKind::ExpectSimpleSelector,
+                span: input.cursor.bump()?.span,
+            });
+        }
+    } else {
+        let compound_selector = input.parse::<CompoundSelector>()?;
+        (compound_selector.span, ComplexSelectorChild::CompoundSelector(compound_selector), false)
+    };
+    let Span { start, mut end } = span;
 
-        children.push(first);
-        let is_less = input.syntax == Syntax::Less;
-        while !matches!(
-            input.cursor.peek()?.token,
-            Token::LBrace(..) | Token::Indent(..) | Token::Linebreak(..)
-        ) {
-            if is_previous_combinator {
-                // dart-sass allows consecutive combinators (`> >`, `+ ~`) and a
-                // trailing combinator (`:is(a +)`); after a combinator, take another
-                // combinator or stop at a selector boundary rather than requiring a
-                // compound selector. CSS keeps the strict alternation.
-                if matches!(input.syntax, Syntax::Scss | Syntax::Sass) {
-                    if matches!(
-                        input.cursor.peek()?.token,
-                        Token::GreaterThan(..)
-                            | Token::Plus(..)
-                            | Token::Tilde(..)
-                            | Token::BarBar(..)
-                    ) && let Some(combinator) = input.parse_combinator(end)?
-                    {
-                        end = combinator.span.end;
-                        children.push(ComplexSelectorChild::Combinator(combinator));
-                        continue;
-                    } else if matches!(
-                        input.cursor.peek()?.token,
-                        Token::RParen(..) | Token::Comma(..) | Token::RBrace(..) | Token::Eof(..)
-                    ) {
-                        break;
-                    }
-                }
-                let compound_selector = input.parse::<CompoundSelector>()?;
-                end = compound_selector.span.end;
-                children.push(ComplexSelectorChild::CompoundSelector(compound_selector));
-            } else if let Some(combinator) = input.parse_combinator(end)? {
-                if is_less
-                    && combinator.kind == CombinatorKind::Descendant
-                    && input.cursor.peek()?.is_ident_raw(input.source, "when")
+    input.complex_child_scratch.push(first);
+    let is_less = input.syntax == Syntax::Less;
+    while !matches!(
+        input.cursor.peek()?.token,
+        Token::LBrace(..) | Token::Indent(..) | Token::Linebreak(..)
+    ) {
+        if is_previous_combinator {
+            // dart-sass allows consecutive combinators (`> >`, `+ ~`) and a
+            // trailing combinator (`:is(a +)`); after a combinator, take another
+            // combinator or stop at a selector boundary rather than requiring a
+            // compound selector. CSS keeps the strict alternation.
+            if matches!(input.syntax, Syntax::Scss | Syntax::Sass) {
+                if matches!(
+                    input.cursor.peek()?.token,
+                    Token::GreaterThan(..) | Token::Plus(..) | Token::Tilde(..) | Token::BarBar(..)
+                ) && let Some(combinator) = input.parse_combinator(end)?
                 {
+                    end = combinator.span.end;
+                    input.complex_child_scratch.push(ComplexSelectorChild::Combinator(combinator));
+                    continue;
+                } else if matches!(
+                    input.cursor.peek()?.token,
+                    Token::RParen(..) | Token::Comma(..) | Token::RBrace(..) | Token::Eof(..)
+                ) {
                     break;
                 }
-                children.push(ComplexSelectorChild::Combinator(combinator));
-            } else {
+            }
+            let compound_selector = input.parse::<CompoundSelector>()?;
+            end = compound_selector.span.end;
+            input
+                .complex_child_scratch
+                .push(ComplexSelectorChild::CompoundSelector(compound_selector));
+        } else if let Some(combinator) = input.parse_combinator(end)? {
+            if is_less
+                && combinator.kind == CombinatorKind::Descendant
+                && input.cursor.peek()?.is_ident_raw(input.source, "when")
+            {
                 break;
             }
-            is_previous_combinator = !is_previous_combinator;
+            input.complex_child_scratch.push(ComplexSelectorChild::Combinator(combinator));
+        } else {
+            break;
         }
-
-        Ok(ComplexSelector { children, span: Span { start, end } })
+        is_previous_combinator = !is_previous_combinator;
     }
+
+    Ok(Span { start, end })
 }
 
 // <compound-selector> = [ <type-selector>? <subclass-selector>*
 //                         [ <pseudo-element-selector> <pseudo-class-selector>* ]* ]!
 impl<'a> Parse<'a> for CompoundSelector<'a> {
     fn parse(input: &mut Parser<'a>) -> PResult<Self> {
-        let first = input.parse::<SimpleSelector>()?;
-        let first_span = first.span();
-        let start = first_span.start;
-        let mut end = first_span.end;
-
-        let mut children = input.vec_with_capacity(2);
-        children.push(first);
-        loop {
-            use token::*;
-            match input.cursor.peek()? {
-                TokenWithSpan {
-                    token:
-                        Token::Dot(..)
-                        | Token::Hash(..)
-                        | Token::NumberSign(..)
-                        | Token::LBracket(..)
-                        | Token::Colon(..)
-                        | Token::ColonColon(..)
-                        | Token::Ident(..)
-                        | Token::Asterisk(..)
-                        | Token::HashLBrace(..)
-                        | Token::Bar(..)
-                        | Token::Ampersand(..)
-                        | Token::AtLBraceVar(..),
-                    span,
-                } if !util::has_ws(input.source, end, span.start) => {
-                    let child = input.parse::<SimpleSelector>()?;
-                    end = child.span().end;
-                    children.push(child);
-                }
-                TokenWithSpan { token: Token::Percent(..), span }
-                    if matches!(input.syntax, Syntax::Scss | Syntax::Sass)
-                        && !util::has_ws(input.source, end, span.start) =>
-                {
-                    let child = input.parse::<SimpleSelector>()?;
-                    end = child.span().end;
-                    children.push(child);
-                }
-                TokenWithSpan { token: Token::Placeholder(..), span }
-                    if !util::has_ws(input.source, end, span.start) =>
-                {
-                    let child = input.parse::<SimpleSelector>()?;
-                    end = child.span().end;
-                    children.push(child);
-                }
-                _ => break,
-            }
-        }
-
-        Ok(CompoundSelector { children, span: Span { start, end } })
+        let start = input.simple_selector_scratch.len();
+        let result = push_compound_selector_children(input);
+        let (children, span) =
+            drain_to_arena(&mut input.simple_selector_scratch, start, result, input.allocator)?;
+        Ok(CompoundSelector { span, children: children.into_arena_slice() })
     }
+}
+
+// Pushes a `CompoundSelector`'s children to `simple_selector_scratch`, returning its span.
+fn push_compound_selector_children(input: &mut Parser<'_>) -> PResult<Span> {
+    let first = input.parse::<SimpleSelector>()?;
+    let first_span = first.span();
+    let start = first_span.start;
+    let mut end = first_span.end;
+
+    input.simple_selector_scratch.push(first);
+    loop {
+        use token::*;
+        match input.cursor.peek()? {
+            TokenWithSpan {
+                token:
+                    Token::Dot(..)
+                    | Token::Hash(..)
+                    | Token::NumberSign(..)
+                    | Token::LBracket(..)
+                    | Token::Colon(..)
+                    | Token::ColonColon(..)
+                    | Token::Ident(..)
+                    | Token::Asterisk(..)
+                    | Token::HashLBrace(..)
+                    | Token::Bar(..)
+                    | Token::Ampersand(..)
+                    | Token::AtLBraceVar(..),
+                span,
+            } if !util::has_ws(input.source, end, span.start) => {
+                let child = input.parse::<SimpleSelector>()?;
+                end = child.span().end;
+                input.simple_selector_scratch.push(child);
+            }
+            TokenWithSpan { token: Token::Percent(..), span }
+                if matches!(input.syntax, Syntax::Scss | Syntax::Sass)
+                    && !util::has_ws(input.source, end, span.start) =>
+            {
+                let child = input.parse::<SimpleSelector>()?;
+                end = child.span().end;
+                input.simple_selector_scratch.push(child);
+            }
+            TokenWithSpan { token: Token::Placeholder(..), span }
+                if !util::has_ws(input.source, end, span.start) =>
+            {
+                let child = input.parse::<SimpleSelector>()?;
+                end = child.span().end;
+                input.simple_selector_scratch.push(child);
+            }
+            _ => break,
+        }
+    }
+
+    Ok(Span { start, end })
 }
 
 // <compound-selector-list> = <compound-selector>#
@@ -697,7 +707,11 @@ impl<'a> Parse<'a> for CompoundSelectorList<'a> {
             let index = selectors.len() - 1;
             selectors.get_unchecked(index).span().end
         };
-        Ok(CompoundSelectorList { span, selectors, comma_spans })
+        Ok(CompoundSelectorList {
+            span,
+            selectors: selectors.into_arena_slice(),
+            comma_spans: comma_spans.into_arena_slice(),
+        })
     }
 }
 
@@ -718,28 +732,29 @@ impl<'a> Parse<'a> for IdSelector<'a> {
                 }
                 let value =
                     if token.escaped { util::handle_escape_in(raw, input.allocator) } else { raw };
-                let first = Ident { name: value, raw: token.raw, span: first_span };
+                let first = Ident { name: value, span: first_span };
                 let name = match input.cursor.peek()? {
                     TokenWithSpan { token: Token::HashLBrace(..), span }
                         if matches!(input.syntax, Syntax::Scss | Syntax::Sass)
                             && first.span.end == span.start =>
                     {
-                        match input.parse()? {
-                            InterpolableIdent::SassInterpolated(mut interpolation) => {
-                                interpolation.elements.insert(
-                                    0,
-                                    SassInterpolatedIdentElement::Static(
-                                        InterpolableIdentStaticPart {
-                                            value: first.name,
-                                            raw: first.raw,
-                                            span: first.span,
-                                        },
-                                    ),
-                                );
-                                InterpolableIdent::SassInterpolated(interpolation)
-                            }
-                            _ => unreachable!(),
-                        }
+                        // The interpolated rest, as `parse_sass_interpolated_ident` reads it from `#{`,
+                        // led by the static part (the span still starts at `#{`)
+                        let (element, Span { start, mut end }) =
+                            input.parse_sass_interpolation_element()?;
+                        let mut elements = input.parse_sass_interpolated_ident_rest(&mut end)?;
+                        elements.insert(0, element);
+                        elements.insert(
+                            0,
+                            SassInterpolatedIdentElement::Static(InterpolableIdentStaticPart {
+                                value: first.name,
+                                span: first.span,
+                            }),
+                        );
+                        InterpolableIdent::SassInterpolated(input.alloc(SassInterpolatedIdent {
+                            elements: elements.into_arena_slice(),
+                            span: Span { start, end },
+                        }))
                     }
                     _ => InterpolableIdent::Literal(first),
                 };
@@ -783,7 +798,11 @@ impl<'a> Parse<'a> for LanguageRangeList<'a> {
         if let Some(end) = ranges.last() {
             span.end = end.span().end;
         }
-        Ok(LanguageRangeList { span, ranges, comma_spans })
+        Ok(LanguageRangeList {
+            span,
+            ranges: ranges.into_arena_slice(),
+            comma_spans: comma_spans.into_arena_slice(),
+        })
     }
 }
 
@@ -809,10 +828,10 @@ impl<'a> Parse<'a> for NestingSelector<'a> {
                 if elements.is_empty() {
                     None
                 } else {
-                    Some(InterpolableIdent::SassInterpolated(SassInterpolatedIdent {
-                        elements,
+                    Some(InterpolableIdent::SassInterpolated(input.alloc(SassInterpolatedIdent {
+                        elements: elements.into_arena_slice(),
                         span: Span { start, end: span.end },
-                    }))
+                    })))
                 }
             }
             Syntax::Less => {
@@ -821,10 +840,10 @@ impl<'a> Parse<'a> for NestingSelector<'a> {
                 if elements.is_empty() {
                     None
                 } else {
-                    Some(InterpolableIdent::LessInterpolated(LessInterpolatedIdent {
-                        elements,
+                    Some(InterpolableIdent::LessInterpolated(input.alloc(LessInterpolatedIdent {
+                        elements: elements.into_arena_slice(),
                         span: Span { start, end: span.end },
-                    }))
+                    })))
                 }
             }
         };
@@ -1078,7 +1097,10 @@ impl<'a> Parse<'a> for PseudoElementSelector<'a> {
                                 span.end = ident.span().end;
                                 idents.push(ident);
                             }
-                            PseudoElementSelectorArgKind::IdentList(IdentList { span, idents })
+                            PseudoElementSelectorArgKind::IdentList(IdentList {
+                                span,
+                                idents: idents.into_arena_slice(),
+                            })
                         } else {
                             PseudoElementSelectorArgKind::Ident(first)
                         }
@@ -1149,7 +1171,11 @@ impl<'a> Parse<'a> for RelativeSelectorList<'a> {
             let index = selectors.len() - 1;
             selectors.get_unchecked(index).span().end
         };
-        Ok(RelativeSelectorList { span, selectors, comma_spans })
+        Ok(RelativeSelectorList {
+            span,
+            selectors: selectors.into_arena_slice(),
+            comma_spans: comma_spans.into_arena_slice(),
+        })
     }
 }
 
@@ -1158,56 +1184,67 @@ impl<'a> Parse<'a> for RelativeSelectorList<'a> {
 // <selector-list> = <complex-selector-list> = <complex-selector>#
 impl<'a> Parse<'a> for SelectorList<'a> {
     fn parse(input: &mut Parser<'a>) -> PResult<Self> {
-        let first = input.parse::<ComplexSelector>()?;
-        let mut span = first.span;
-
-        let mut selectors = input.vec_with_capacity(2);
-        selectors.push(first);
-        let mut comma_spans = input.vec();
-
-        let is_css = input.syntax == Syntax::Css;
-        while let Some((_, comma_span)) = input.cursor.eat_comma()? {
-            span.end = comma_span.end;
-            comma_spans.push(comma_span);
-            // legacy corpora carry doubled/trailing commas (`div,, span,, {`);
-            // absorb the extras in SCSS like libsass did
-            if input.syntax == Syntax::Scss {
-                while let Some((_, comma_span)) = input.cursor.eat_comma()? {
-                    span.end = comma_span.end;
-                    comma_spans.push(comma_span);
-                }
-            }
-            // In the indented syntax a deeper line after the comma continues
-            // the selector list (`a,\n    b\n  c: d`); a same-level line or
-            // `{` means the comma was trailing.
-            if input.syntax == Syntax::Sass
-                && matches!(input.cursor.peek()?.token, Token::Indent(..))
-            {
-                input.eat_sass_line_continuation()?;
-            } else if !is_css
-                && matches!(
-                    input.cursor.peek()?.token,
-                    Token::LBrace(..) | Token::Indent(..) | Token::Linebreak(..)
-                )
-            {
-                break;
-            }
-
-            let selector = input.parse::<ComplexSelector>()?;
-            span.end = selector.span.end;
-            selectors.push(selector);
-        }
-
+        let start = input.complex_selector_scratch.len();
+        let result = push_selector_list_selectors(input);
+        let (selectors, (span, comma_spans)) =
+            drain_to_arena(&mut input.complex_selector_scratch, start, result, input.allocator)?;
         // absorbed doubled/trailing commas can outnumber the selectors, so
         // phrase the invariants without subtraction (usize underflow)
-        debug_assert!(if is_css {
+        debug_assert!(if input.syntax == Syntax::Css {
             selectors.len() == comma_spans.len() + 1
         } else {
             selectors.len() <= comma_spans.len() + 1
         });
-
-        Ok(SelectorList { span, selectors, comma_spans })
+        Ok(SelectorList {
+            span,
+            selectors: selectors.into_arena_slice(),
+            comma_spans: comma_spans.into_arena_slice(),
+        })
     }
+}
+
+// Pushes a `SelectorList`'s selectors to `complex_selector_scratch`, returning its span and commas.
+fn push_selector_list_selectors<'a>(
+    input: &mut Parser<'a>,
+) -> PResult<(Span, oxc_allocator::Vec<'a, Span>)> {
+    let first = input.parse::<ComplexSelector>()?;
+    let mut span = first.span;
+
+    input.complex_selector_scratch.push(first);
+    let mut comma_spans = input.vec();
+
+    let is_css = input.syntax == Syntax::Css;
+    while let Some((_, comma_span)) = input.cursor.eat_comma()? {
+        span.end = comma_span.end;
+        comma_spans.push(comma_span);
+        // legacy corpora carry doubled/trailing commas (`div,, span,, {`);
+        // absorb the extras in SCSS like libsass did
+        if input.syntax == Syntax::Scss {
+            while let Some((_, comma_span)) = input.cursor.eat_comma()? {
+                span.end = comma_span.end;
+                comma_spans.push(comma_span);
+            }
+        }
+        // In the indented syntax a deeper line after the comma continues
+        // the selector list (`a,\n    b\n  c: d`); a same-level line or
+        // `{` means the comma was trailing.
+        if input.syntax == Syntax::Sass && matches!(input.cursor.peek()?.token, Token::Indent(..)) {
+            input.eat_sass_line_continuation()?;
+        } else if !is_css
+            && matches!(
+                input.cursor.peek()?.token,
+                Token::LBrace(..) | Token::Indent(..) | Token::Linebreak(..)
+            )
+        {
+            break;
+        }
+
+        let selector = input.parse::<ComplexSelector>()?;
+        span.end = selector.span.end;
+        input.complex_selector_scratch.push(selector);
+    }
+
+    Ok((span, comma_spans))
 }
 
 // https://www.w3.org/TR/selectors-4/#ref-for-typedef-simple-selector
@@ -1334,7 +1371,7 @@ impl<'a> Parse<'a> for TypeSelector<'a> {
                         util::assert_no_ws(input.source, prefix.span, name_span)?;
                         let span = Span { start: prefix.span.start, end: name_span.end };
                         Ok(TypeSelector::TagName(TagNameSelector {
-                            name: WqName { name, prefix: Some(prefix), span },
+                            name: WqName { name, prefix: Some(input.alloc(prefix)), span },
                             span,
                         }))
                     }
@@ -1343,7 +1380,7 @@ impl<'a> Parse<'a> for TypeSelector<'a> {
                         util::assert_no_ws(input.source, prefix.span, asterisk_span)?;
                         let span = Span { start: prefix.span.start, end: asterisk_span.end };
                         Ok(TypeSelector::Universal(UniversalSelector {
-                            prefix: Some(prefix),
+                            prefix: Some(input.alloc(prefix)),
                             span,
                         }))
                     }

@@ -19,8 +19,7 @@ fn with_supports(source: &str, check: impl FnOnce(&SupportsCondition<'_>)) {
 fn selector_term_spans_its_name_and_parens() {
     let source = "@supports selector(/* c */ a) {}";
     with_supports(source, |condition| {
-        let [SupportsConditionKind::SupportsInParens(term)] = condition.conditions.as_slice()
-        else {
+        let [SupportsConditionKind::SupportsInParens(term)] = condition.conditions else {
             panic!("expected one term");
         };
         let SupportsInParensKind::Selector(list) = &term.kind else {

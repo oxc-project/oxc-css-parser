@@ -96,7 +96,7 @@ fn block_contents_takes_root_declarations() {
         assert!(parser.recoverable_errors().is_empty(), "{syntax:?}");
         assert!(
             matches!(
-                stylesheet.statements.as_slice(),
+                stylesheet.statements,
                 [Statement::Declaration(_), Statement::QualifiedRule(_), Statement::Declaration(_)]
             ),
             "{syntax:?}"

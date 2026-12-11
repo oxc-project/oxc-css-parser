@@ -2,8 +2,9 @@ use self::state::ParserState;
 use crate::{
     ParserOptions,
     ast::{
-        Dimension, Ident, InterpolableIdentStaticPart, InterpolableStrStaticPart,
-        InterpolableUrlStaticPart, Str,
+        ComplexSelector, ComplexSelectorChild, ComponentValue, Dimension, Ident,
+        InterpolableIdentStaticPart, InterpolableStrStaticPart, InterpolableUrlStaticPart,
+        SimpleSelector, Statement, Str,
     },
     config::Syntax,
     error::{Error, ErrorKind, PResult},
@@ -535,6 +536,14 @@ pub struct Parser<'a> {
     /// unconsumed levels are drained against `Dedent` tokens after the
     /// statement.
     sass_pending_indents: u32,
+    /// Reused buffer statement lists are collected in (see [`drain_to_arena`]).
+    statement_scratch: Vec<Statement<'a>>,
+    /// Reused buffer component value lists are collected in (see [`drain_to_arena`]).
+    value_scratch: Vec<ComponentValue<'a>>,
+    /// Reused buffers selector lists are collected in (see [`drain_to_arena`]).
+    complex_selector_scratch: Vec<ComplexSelector<'a>>,
+    complex_child_scratch: Vec<ComplexSelectorChild<'a>>,
+    simple_selector_scratch: Vec<SimpleSelector<'a>>,
 }
 
 impl<'a> Parser<'a> {
@@ -554,6 +563,11 @@ impl<'a> Parser<'a> {
             state: ParserState::default(),
             recoverable_errors: vec![],
             sass_pending_indents: 0,
+            statement_scratch: Vec::new(),
+            value_scratch: Vec::new(),
+            complex_selector_scratch: Vec::new(),
+            complex_child_scratch: Vec::new(),
+            simple_selector_scratch: Vec::new(),
         }
     }
 
@@ -605,7 +619,7 @@ impl<'a> Parser<'a> {
 
     #[inline]
     pub(crate) fn ident(&self, token: token::Ident<'a>, span: crate::Span) -> Ident<'a> {
-        Ident { name: self.ident_name(&token), raw: token.raw, span }
+        Ident { name: self.ident_name(&token), span }
     }
 
     // A `$`-prefixed variable name: '$' <ident>  (Sass variables, Less property
@@ -636,7 +650,7 @@ impl<'a> Parser<'a> {
         token: token::Ident<'a>,
         span: crate::Span,
     ) -> InterpolableIdentStaticPart<'a> {
-        InterpolableIdentStaticPart { value: self.ident_name(&token), raw: token.raw, span }
+        InterpolableIdentStaticPart { value: self.ident_name(&token), span }
     }
 
     #[inline]
@@ -648,7 +662,7 @@ impl<'a> Parser<'a> {
         } else {
             raw_without_quotes
         };
-        Str { value, raw: token.raw, span }
+        Str { span, value }
     }
 
     #[inline]
@@ -671,7 +685,7 @@ impl<'a> Parser<'a> {
         } else {
             raw_without_quotes
         };
-        InterpolableStrStaticPart { value, raw: token.raw, span }
+        InterpolableStrStaticPart { span, value }
     }
 
     #[inline]
@@ -685,7 +699,7 @@ impl<'a> Parser<'a> {
         } else {
             token.raw
         };
-        InterpolableUrlStaticPart { value, raw: token.raw, span }
+        InterpolableUrlStaticPart { span, value }
     }
 
     #[inline]
@@ -709,4 +723,35 @@ impl<'a> Parser<'a> {
         }
         result
     }
+}
+
+/// Moves what a list's parse pushed to `scratch` since `start` into the arena at its exact length
+/// and returns it with the rest of the parse's result, or drops it when the parse failed.
+/// An arena `Vec` grown by pushing leaves each outgrown buffer behind as dead space,
+/// so a list is collected in a reused heap buffer first.
+fn drain_to_arena<'a, T, R>(
+    scratch: &mut Vec<T>,
+    start: usize,
+    result: PResult<R>,
+    allocator: &'a Allocator,
+) -> PResult<(ArenaVec<'a, T>, R)> {
+    let rest = match result {
+        Ok(rest) => rest,
+        Err(error) => {
+            scratch.truncate(start);
+            return Err(error);
+        }
+    };
+    let len = scratch.len() - start;
+    let mut list = ArenaVec::with_capacity_in(len, &allocator);
+    // One copy instead of `extend`, which moves element by element with a capacity check each
+    // (parse time over real-world CSS/SCSS/Less: 30.4ms -> 28.7ms).
+    // SAFETY: `scratch[start..]` holds `len` initialized elements and `list` has room for `len`,
+    // in separate allocations. Shortening `scratch` to `start` hands the moved elements to `list`.
+    unsafe {
+        std::ptr::copy_nonoverlapping(scratch.as_ptr().add(start), list.as_mut_ptr(), len);
+        list.set_len(len);
+        scratch.set_len(start);
+    }
+    Ok((list, rest))
 }

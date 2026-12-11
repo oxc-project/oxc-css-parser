@@ -83,3 +83,36 @@ fn url_interpolation_spans_its_braces() {
         assert_spans(source, &interpolations, &["#{ $a /* c */ }"]);
     });
 }
+
+// An id selector whose name continues into `#{...}` reads the static head, the interpolation and the tail,
+// with the name's span starting at the `#{` as it did when the head was inserted into a parsed interpolation.
+#[test]
+fn id_selector_interpolation_keeps_its_static_head() {
+    let source = "#id#{$x}y { }";
+    let allocator = Allocator::default();
+    let mut parser = ParserBuilder::new(&allocator, source).syntax(Syntax::Scss).build();
+    let stylesheet = parser.parse::<Stylesheet>().unwrap();
+    let Some(Statement::QualifiedRule(rule)) = stylesheet.statements.first() else {
+        panic!("expected a rule");
+    };
+    let [ComplexSelectorChild::CompoundSelector(compound)] = rule.selector.selectors[0].children
+    else {
+        panic!("expected one compound selector");
+    };
+    let [SimpleSelector::Id(IdSelector { name: InterpolableIdent::SassInterpolated(name), .. })] =
+        compound.children
+    else {
+        panic!("expected one interpolated id selector");
+    };
+    let elements: Vec<_> = name
+        .elements
+        .iter()
+        .map(|e| match e {
+            SassInterpolatedIdentElement::Static(part) => ("static", part.span.slice(source)),
+            SassInterpolatedIdentElement::Expression(i) => ("expression", i.span.slice(source)),
+            SassInterpolatedIdentElement::Placeholder(_) => ("placeholder", ""),
+        })
+        .collect();
+    assert_eq!(elements, [("static", "id"), ("expression", "#{$x}"), ("static", "y")]);
+    assert_eq!(name.span.slice(source), "#{$x}y");
+}

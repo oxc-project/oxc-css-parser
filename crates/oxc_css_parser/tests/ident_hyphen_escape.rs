@@ -8,18 +8,19 @@ fn first_declaration_value(code: &'static str) -> &'static [ComponentValue<'stat
     assert!(parser.recoverable_errors().is_empty(), "{:?}", parser.recoverable_errors());
     let Statement::QualifiedRule(rule) = &ss.statements[0] else { panic!("expected rule") };
     let Statement::Declaration(decl) = &rule.block.statements[0] else { panic!("expected decl") };
-    &decl.value
+    decl.value
 }
 
 // A leading hyphen followed by an escape is one ident: the escape is scanned
 // (its terminating space included) and the ident is flagged escaped.
 #[test]
 fn escape_after_leading_hyphen_is_one_ident() {
+    let code = "a { b: -\\31 x; }";
     let [ComponentValue::InterpolableIdent(InterpolableIdent::Literal(ident))] =
-        first_declaration_value("a { b: -\\31 x; }")
+        first_declaration_value(code)
     else {
-        panic!("expected one ident, got {:?}", first_declaration_value("a { b: -\\31 x; }"));
+        panic!("expected one ident, got {:?}", first_declaration_value(code));
     };
-    assert_eq!(ident.raw, "-\\31 x");
+    assert_eq!(ident.span.slice(code), "-\\31 x");
     assert_eq!(ident.name, "-1x");
 }

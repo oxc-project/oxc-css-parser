@@ -22,7 +22,10 @@ impl<'a> Parse<'a> for FontFamilyName<'a> {
                 if let Some(last) = idents.last() {
                     span.end = last.span().end;
                 }
-                Ok(FontFamilyName::Unquoted(UnquotedFontFamilyName { span, idents }))
+                Ok(FontFamilyName::Unquoted(UnquotedFontFamilyName {
+                    span,
+                    idents: idents.into_arena_slice(),
+                }))
             }
         }
     }
