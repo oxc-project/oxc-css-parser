@@ -262,3 +262,37 @@ fn less_minus_in_dimension_unit_is_subtraction() {
         panic!("expected dimension/string, got {:?}", first_declaration_value(&ss));
     };
 }
+
+// A comment is no whitespace before a sign, to lessc and dart-sass alike (the byte before the sign is the comment's `/`):
+// `1/* c */-2` is `-1`, `1/* c */ -2` the two values `1 -2`
+#[test]
+fn sign_glued_after_a_comment_is_an_operator() {
+    for code in ["a { p: 1/* c */-2; }", "a { p: 1 /* c */-2px; }", "a { p: 1 /* c */-@a; }"] {
+        let (left, op, _) = less_binary(code);
+        assert_eq!((left, op), ("1", "-"), "{code}");
+    }
+    for code in ["a { p: 1/* c */-2; }", "a { p: 1 /* c */-2px; }"] {
+        let ss = parse(code, Syntax::Scss);
+        let [ComponentValue::SassBinaryExpression(binary)] = first_declaration_value(&ss) else {
+            panic!(
+                "expected a binary expression for {code:?}, got {:?}",
+                first_declaration_value(&ss)
+            );
+        };
+        assert!(matches!(binary.op.kind, SassBinaryOperatorKind::Minus), "{code}");
+    }
+}
+
+#[test]
+fn sign_after_a_comment_and_whitespace_is_a_sign() {
+    for syntax in [Syntax::Less, Syntax::Scss] {
+        let code = "a { p: 1/* c */ -2; }";
+        let ss = parse(code, syntax);
+        let [ComponentValue::Number(_), ComponentValue::Number(number)] =
+            first_declaration_value(&ss)
+        else {
+            panic!("expected two numbers for {syntax:?}, got {:?}", first_declaration_value(&ss));
+        };
+        assert_eq!(number.raw, "-2");
+    }
+}

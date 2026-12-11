@@ -138,6 +138,15 @@ pub fn assert_no_ws(source: &str, start: Span, end: Span) -> PResult<()> {
     }
 }
 
+/// Whether whitespace precedes `pos`.
+/// dart-sass and less.js read a sign glued to what precedes it as a binary operator, a comment included
+/// (`1/* c */-2` is `-1`: the byte before the `-` is the comment's `/`), and one after whitespace (`1 -2`) as a sign.
+pub fn is_spaced_before(source: &str, pos: u32) -> bool {
+    pos.checked_sub(1)
+        .and_then(|i| source.as_bytes().get(i as usize))
+        .is_some_and(u8::is_ascii_whitespace)
+}
+
 pub fn has_ws(source: &str, start: u32, end: u32) -> bool {
     debug_assert!(start <= end);
     if end == start {

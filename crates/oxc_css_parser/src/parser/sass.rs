@@ -193,7 +193,8 @@ impl<'a> Parser<'a> {
                     token @ TokenWithSpan { token: Token::Number(..), span }
                         if token.number_raw(self.source).is_some_and(|raw| {
                             raw.starts_with('+')
-                                || raw.starts_with('-') && span.start == left.span().end
+                                || raw.starts_with('-')
+                                    && !util::is_spaced_before(self.source, span.start)
                         }) =>
                     {
                         let (number, number_span) = self.cursor.expect_number()?;
@@ -224,7 +225,8 @@ impl<'a> Parser<'a> {
                     token @ TokenWithSpan { token: Token::Dimension(..), span }
                         if token.dimension_value_raw(self.source).is_some_and(|raw| {
                             raw.starts_with('+')
-                                || raw.starts_with('-') && span.start == left.span().end
+                                || raw.starts_with('-')
+                                    && !util::is_spaced_before(self.source, span.start)
                         }) =>
                     {
                         let (dimension, dimension_span) = self.cursor.expect_dimension()?;

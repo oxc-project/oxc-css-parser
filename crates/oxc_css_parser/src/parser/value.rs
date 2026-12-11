@@ -113,7 +113,6 @@ impl<'a> Parser<'a> {
             && matches!(self.syntax, Syntax::Scss | Syntax::Sass)
             && matches!(left, ComponentValue::Function(..))
         {
-            let left_end = left.span().end;
             let split_op = |raw: &str, start: u32| CalcOperator {
                 kind: if raw.starts_with('+') {
                     CalcOperatorKind::Plus
@@ -127,7 +126,7 @@ impl<'a> Parser<'a> {
                     if token
                         .number_raw(self.source)
                         .is_some_and(|raw| raw.starts_with('+') || raw.starts_with('-'))
-                        && span.start == left_end =>
+                        && !util::is_spaced_before(self.source, span.start) =>
                 {
                     let (number, number_span) = self.cursor.expect_number()?;
                     let op = split_op(number.raw, number_span.start);
@@ -150,7 +149,7 @@ impl<'a> Parser<'a> {
                     if token
                         .dimension_value_raw(self.source)
                         .is_some_and(|raw| raw.starts_with('+') || raw.starts_with('-'))
-                        && span.start == left_end =>
+                        && !util::is_spaced_before(self.source, span.start) =>
                 {
                     let (dimension, dimension_span) = self.cursor.expect_dimension()?;
                     let op = split_op(dimension.value.raw, dimension_span.start);

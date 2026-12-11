@@ -541,7 +541,7 @@ impl<'a> Parser<'a> {
                 TokenWithSpan { token: token @ (Token::Plus(..) | Token::Minus(..)), span }
                     if precedence == PRECEDENCE_PLUS
                         && (is_followed_by_whitespace(self.source, span.end)
-                            || (span.start == left.span().end
+                            || (!util::is_spaced_before(self.source, span.start)
                                 && self.state.less_ctx & LESS_CTX_CUSTOM_PROPERTY == 0
                                 && starts_less_operand(self.source, span.end))
                             || self.state.less_ctx & LESS_CTX_ALLOW_DIV != 0) =>
@@ -563,7 +563,7 @@ impl<'a> Parser<'a> {
                         && token
                             .number_raw(self.source)
                             .is_some_and(|raw| raw.starts_with('+') || raw.starts_with('-'))
-                        && span.start == left.span().end =>
+                        && !util::is_spaced_before(self.source, span.start) =>
                 {
                     let (number, number_span) = self.cursor.expect_number()?;
                     let op = LessOperationOperator {
@@ -595,7 +595,7 @@ impl<'a> Parser<'a> {
                         && token
                             .dimension_value_raw(self.source)
                             .is_some_and(|raw| raw.starts_with('+') || raw.starts_with('-'))
-                        && span.start == left.span().end =>
+                        && !util::is_spaced_before(self.source, span.start) =>
                 {
                     let (dimension, dimension_span) = self.cursor.expect_dimension()?;
                     let op = LessOperationOperator {
