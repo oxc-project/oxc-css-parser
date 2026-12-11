@@ -44,3 +44,8 @@ foo {
     foo: false;
   }
 }
+
+// A condition may be a list, as dart-sass reads it: `1 (-2 == 0)`
+@if 1 -2 == 0 {}
+@if $a, $b {}
+@else if $a $b {}
