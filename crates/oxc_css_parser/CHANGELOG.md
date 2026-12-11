@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.28](https://github.com/oxc-project/oxc-css-parser/compare/oxc-css-parser-v0.0.27...oxc-css-parser-v0.0.28) - 2026-12-11
+
+### Fixed
+
+- *(parser)* read a sign glued after a comment as an operator, as dart-sass and less.js do ([#245](https://github.com/oxc-project/oxc-css-parser/pull/245))
+
 ## [0.0.27](https://github.com/oxc-project/oxc-css-parser/compare/oxc-css-parser-v0.0.26...oxc-css-parser-v0.0.27) - 2026-12-11
 
 ### Added
