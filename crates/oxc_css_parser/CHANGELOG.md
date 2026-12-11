@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.27](https://github.com/oxc-project/oxc-css-parser/compare/oxc-css-parser-v0.0.26...oxc-css-parser-v0.0.27) - 2026-12-11
+
+### Added
+
+- *(parser)* [**breaking**] keep an interpolation's `#{...}` span, end a `url()` at its `)`, and cover `@forward`'s clauses ([#244](https://github.com/oxc-project/oxc-css-parser/pull/244))
+
+### Fixed
+
+- *(parser)* report a raw value's group left open at a stray closer ([#237](https://github.com/oxc-project/oxc-css-parser/pull/237))
+
+### Other
+
+- *(tokenizer)* scan by index instead of a peekable byte iterator ([#243](https://github.com/oxc-project/oxc-css-parser/pull/243))
+- *(parser)* skip the qualified rule attempt for a `prop: value` statement ([#242](https://github.com/oxc-project/oxc-css-parser/pull/242))
+
 ## [0.0.26](https://github.com/oxc-project/oxc-css-parser/compare/oxc-css-parser-v0.0.25...oxc-css-parser-v0.0.26) - 2026-12-03
 
 ### Fixed
