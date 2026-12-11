@@ -562,6 +562,14 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The rest of a `#{ <expression> }` in a string or url template, whose scan consumed the `#`.
+    fn parse_sass_interpolation_after_hash(&mut self) -> PResult<SassInterpolation<'a>> {
+        let start = self.cursor.expect_l_brace()?.1.start - 1;
+        let expr = self.parse_maybe_sass_list(/* allow_comma */ true)?;
+        let end = self.cursor.expect_r_brace()?.1.end;
+        Ok(SassInterpolation { expr, span: Span { start, end } })
+    }
+
     // One `#{ <expression> }` (or css-in-js placeholder) element of an interpolated ident.
     fn parse_sass_interpolation_element(
         &mut self,
@@ -578,7 +586,8 @@ impl<'a> Parser<'a> {
         let start = self.cursor.expect_hash_l_brace()?.1.start;
         let expr = self.parse_maybe_sass_list(/* allow_comma */ true)?;
         let end = self.cursor.expect_r_brace()?.1.end;
-        Ok((SassInterpolatedIdentElement::Expression(expr), Span { start, end }))
+        let span = Span { start, end };
+        Ok((SassInterpolatedIdentElement::Expression(SassInterpolation { expr, span }), span))
     }
 
     // Call arguments for @include / function calls:
@@ -1063,9 +1072,13 @@ impl<'a> Parse<'a> for SassForward<'a> {
                         kind: SassForwardVisibilityModifierKind::Hide,
                         span: keyword_span,
                     },
+                    // The last member ends it: the tokenizer has already read past the token after it
+                    span: Span {
+                        start,
+                        end: members.last().map_or(keyword_span.end, |m| m.span().end),
+                    },
                     members,
                     comma_spans,
-                    span: Span { start, end: input.cursor.tokenizer.current_offset() },
                 })
             } else if name.eq_ignore_ascii_case("show") {
                 let keyword_span = input.cursor.bump()?.span;
@@ -1090,9 +1103,13 @@ impl<'a> Parse<'a> for SassForward<'a> {
                         kind: SassForwardVisibilityModifierKind::Show,
                         span: keyword_span,
                     },
+                    // The last member ends it: the tokenizer has already read past the token after it
+                    span: Span {
+                        start,
+                        end: members.last().map_or(keyword_span.end, |m| m.span().end),
+                    },
                     members,
                     comma_spans,
-                    span: Span { start, end: input.cursor.tokenizer.current_offset() },
                 })
             } else {
                 None
@@ -1102,8 +1119,14 @@ impl<'a> Parse<'a> for SassForward<'a> {
         };
 
         let config = input.parse_sass_module_config(/* allow_overridable */ true)?;
-        if let Some(config) = &config {
-            span.end = config.span.end;
+        // The prelude ends at its last clause
+        if let Some(end) = config
+            .as_ref()
+            .map(|config| config.span.end)
+            .or_else(|| visibility.as_ref().map(|visibility| visibility.span.end))
+            .or_else(|| prefix.as_ref().map(|prefix| prefix.span.end))
+        {
+            span.end = end;
         }
 
         Ok(SassForward { span, path, prefix, visibility, config })
@@ -1300,12 +1323,9 @@ impl<'a> Parse<'a> for SassInterpolatedStr<'a> {
                     break;
                 }
             } else {
-                // '#' is consumed, so '{' left only
-                input.cursor.expect_l_brace()?;
                 elements.push(SassInterpolatedStrElement::Expression(
-                    input.parse_maybe_sass_list(/* allow_comma */ true)?,
+                    input.parse_sass_interpolation_after_hash()?,
                 ));
-                input.cursor.expect_r_brace()?;
             }
             is_parsing_static_part = !is_parsing_static_part;
         }
@@ -1347,12 +1367,9 @@ impl<'a> Parse<'a> for SassInterpolatedUrl<'a> {
                     break;
                 }
             } else {
-                // '#' is consumed, so '{' left only
-                input.cursor.expect_l_brace()?;
                 elements.push(SassInterpolatedUrlElement::Expression(
-                    input.parse_maybe_sass_list(/* allow_comma */ true)?,
+                    input.parse_sass_interpolation_after_hash()?,
                 ));
-                input.cursor.expect_r_brace()?;
             }
             is_parsing_static_part = !is_parsing_static_part;
         }

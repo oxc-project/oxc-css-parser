@@ -248,7 +248,7 @@ pub enum ComponentValue<'a> {
     InterpolableIdent(InterpolableIdent<'a>),
     InterpolableStr(InterpolableStr<'a>),
     LayerName(LayerName<'a>),
-    LessAnonymousMixin(LessAnonymousMixin<'a>),
+    LessAnonymousMixin(Box<'a, LessAnonymousMixin<'a>>),
     LessBinaryOperation(LessBinaryOperation<'a>),
     LessCondition(Box<'a, LessCondition<'a>>),
     LessDetachedRuleset(LessDetachedRuleset<'a>),
@@ -2074,7 +2074,7 @@ pub struct SassInterpolatedIdent<'a> {
 #[cfg_attr(feature = "serialize", derive(Serialize))]
 #[cfg_attr(feature = "serialize", serde(untagged))]
 pub enum SassInterpolatedIdentElement<'a> {
-    Expression(ComponentValue<'a>),
+    Expression(SassInterpolation<'a>),
     Static(InterpolableIdentStaticPart<'a>),
     /// A css-in-js placeholder interpolated like `#{}` (`x-${a}`, `${a}-${b}`).
     Placeholder(Placeholder<'a>),
@@ -2092,7 +2092,7 @@ pub struct SassInterpolatedStr<'a> {
 #[cfg_attr(feature = "serialize", derive(Serialize))]
 #[cfg_attr(feature = "serialize", serde(untagged))]
 pub enum SassInterpolatedStrElement<'a> {
-    Expression(ComponentValue<'a>),
+    Expression(SassInterpolation<'a>),
     Static(InterpolableStrStaticPart<'a>),
 }
 
@@ -2108,8 +2108,18 @@ pub struct SassInterpolatedUrl<'a> {
 #[cfg_attr(feature = "serialize", derive(Serialize))]
 #[cfg_attr(feature = "serialize", serde(untagged))]
 pub enum SassInterpolatedUrlElement<'a> {
-    Expression(ComponentValue<'a>),
+    Expression(SassInterpolation<'a>),
     Static(InterpolableUrlStaticPart<'a>),
+}
+
+/// One `#{ <expression> }` of an interpolated ident, string or url:
+/// `span` covers `#{` through `}`, so the comments around `expr` inside the braces are bounded by it.
+#[derive(Debug)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+#[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
+pub struct SassInterpolation<'a> {
+    pub expr: ComponentValue<'a>,
+    pub span: Span,
 }
 
 #[derive(Debug)]

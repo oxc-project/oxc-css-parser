@@ -1552,6 +1552,13 @@ impl SassInterpolatedUrlElement<'_> {
     }
 }
 
+impl SassInterpolation<'_> {
+    #[inline]
+    pub fn span(&self) -> Span {
+        self.span
+    }
+}
+
 impl SassKeywordArgument<'_> {
     #[inline]
     pub fn span(&self) -> Span {
