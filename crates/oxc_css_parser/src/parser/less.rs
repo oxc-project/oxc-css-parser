@@ -262,18 +262,14 @@ impl<'a> Parser<'a> {
         if elements.is_empty()
             && let LessInterpolatedIdentElement::Static(ident) = first
         {
-            return Ok(InterpolableIdent::Literal(Ident {
-                name: ident.value,
-                raw: ident.raw,
-                span: ident.span,
-            }));
+            return Ok(InterpolableIdent::Literal(Ident { name: ident.value, span: ident.span }));
         }
 
         elements.insert(0, first);
-        Ok(InterpolableIdent::LessInterpolated(LessInterpolatedIdent {
-            elements,
+        Ok(InterpolableIdent::LessInterpolated(self.alloc(LessInterpolatedIdent {
+            elements: elements.into_arena_slice(),
             span: Span { start, end },
-        }))
+        })))
     }
 
     // The static/`@{…}`/`${…}` element sequence after an interpolated ident's first part.
@@ -455,7 +451,6 @@ impl<'a> Parser<'a> {
                         let span = self.cursor.bump()?.span;
                         ComponentValue::InterpolableIdent(InterpolableIdent::Literal(Ident {
                             name: "-",
-                            raw: "-",
                             span,
                         }))
                     }
@@ -580,7 +575,7 @@ impl<'a> Parser<'a> {
                         let raw = &number.raw[1..];
                         raw.parse()
                             .map_err(|_| Error { kind: ErrorKind::InvalidNumber, span })
-                            .map(|value| ComponentValue::Number(Number { span, value, raw }))?
+                            .map(|value| ComponentValue::Number(Number { span, value }))?
                     };
                     left = ComponentValue::LessBinaryOperation(LessBinaryOperation {
                         left: self.alloc(left),
@@ -706,12 +701,9 @@ impl<'a> Parser<'a> {
             let guard = self.parse::<LessConditions>()?;
             let block = self.parse::<SimpleBlock>()?;
             let span = Span { start: selector_list.span.start, end: block.span.end };
-            return Ok(Statement::LessConditionalQualifiedRule(LessConditionalQualifiedRule {
-                selector: selector_list,
-                guard,
-                block,
-                span,
-            }));
+            return Ok(Statement::LessConditionalQualifiedRule(self.alloc(
+                LessConditionalQualifiedRule { selector: selector_list, guard, block, span },
+            )));
         }
 
         let block = self.parse::<SimpleBlock>()?;
@@ -832,7 +824,11 @@ impl<'a> Parser<'a> {
 
             let span = Span { start: single_value.span().start, end };
             elements.insert(0, single_value);
-            Ok(ComponentValue::LessList(LessList { span, elements, comma_spans }))
+            Ok(ComponentValue::LessList(LessList {
+                span,
+                elements: elements.into_arena_slice(),
+                comma_spans: comma_spans.map(oxc_allocator::Vec::into_arena_slice),
+            }))
         }
     }
 }
@@ -873,7 +869,12 @@ impl<'a> Parse<'a> for LessConditions<'a> {
         if let Some(last) = conditions.last() {
             span.end = last.span().end;
         }
-        Ok(LessConditions { span, conditions, when_span, comma_spans })
+        Ok(LessConditions {
+            span,
+            conditions: conditions.into_arena_slice(),
+            when_span,
+            comma_spans: comma_spans.into_arena_slice(),
+        })
     }
 }
 
@@ -922,23 +923,18 @@ impl<'a> Parse<'a> for LessExtend<'a> {
                 kind: CombinatorKind::Descendant, ..
             }),
             ComplexSelectorChild::CompoundSelector(CompoundSelector { children, .. }),
-        ] = &selector.children[..]
+        ] = selector.children
             && let [
                 SimpleSelector::Type(TypeSelector::TagName(TagNameSelector {
-                    name:
-                        WqName {
-                            name: InterpolableIdent::Literal(token_all @ Ident { raw: "all", .. }),
-                            prefix: None,
-                            ..
-                        },
+                    name: WqName { name: InterpolableIdent::Literal(token_all), prefix: None, .. },
                     ..
                 })),
-            ] = &children[..]
+            ] = children
+            && token_all.span.slice(input.source) == "all"
         {
-            all = Some(Ident { name: token_all.name, raw: token_all.raw, span: token_all.span });
+            all = Some(Ident { name: token_all.name, span: token_all.span });
             selector.span.end = complex_child.span().end;
-            let len = selector.children.len();
-            selector.children.truncate(len - 2);
+            selector.children = &selector.children[..selector.children.len() - 2];
         }
 
         Ok(LessExtend { span, selector, all })
@@ -964,7 +960,11 @@ impl<'a> Parse<'a> for LessExtendList<'a> {
         if let Some(last) = elements.last() {
             span.end = last.span.end;
         }
-        Ok(LessExtendList { span, elements, comma_spans })
+        Ok(LessExtendList {
+            span,
+            elements: elements.into_arena_slice(),
+            comma_spans: comma_spans.into_arena_slice(),
+        })
     }
 }
 
@@ -983,10 +983,11 @@ impl<'a> Parse<'a> for LessExtendRule<'a> {
         util::assert_no_ws_or_comment(nesting_selector.span, pseudo_class_selector.span)?;
         let span = Span { start: nesting_selector.span.start, end: pseudo_class_selector.span.end };
 
-        let InterpolableIdent::Literal(name_of_extend @ Ident { raw: "extend", .. }) =
-            pseudo_class_selector.name
-        else {
-            return Err(Error { kind: ErrorKind::ExpectLessExtendRule, span });
+        let name_of_extend = match pseudo_class_selector.name {
+            InterpolableIdent::Literal(ident) if ident.span.slice(input.source) == "extend" => {
+                ident
+            }
+            _ => return Err(Error { kind: ErrorKind::ExpectLessExtendRule, span }),
         };
         let Some(PseudoClassSelectorArg {
             kind: PseudoClassSelectorArgKind::LessExtendList(extend),
@@ -1033,7 +1034,11 @@ impl<'a> Parse<'a> for LessImportOptions<'a> {
 
         let (_, Span { end, .. }) = input.cursor.expect_r_paren()?;
 
-        Ok(LessImportOptions { names, comma_spans, span: Span { start, end } })
+        Ok(LessImportOptions {
+            names: names.into_arena_slice(),
+            comma_spans: comma_spans.into_arena_slice(),
+            span: Span { start, end },
+        })
     }
 }
 
@@ -1108,7 +1113,7 @@ impl<'a> Parse<'a> for LessInterpolatedStr<'a> {
             is_parsing_static_part = !is_parsing_static_part;
         }
 
-        Ok(LessInterpolatedStr { span, elements })
+        Ok(LessInterpolatedStr { span, elements: elements.into_arena_slice() })
     }
 }
 
@@ -1200,7 +1205,7 @@ impl<'a> Parse<'a> for LessLookups<'a> {
         if let Some(last) = lookups.last() {
             span.end = last.span.end;
         }
-        Ok(LessLookups { span, lookups })
+        Ok(LessLookups { span, lookups: lookups.into_arena_slice() })
     }
 }
 
@@ -1339,9 +1344,9 @@ impl<'a> Parse<'a> for LessMixinCall<'a> {
                 if semicolon_spans.is_empty() { comma_spans } else { semicolon_spans };
             debug_assert!(args.len() - separator_spans.len() <= 1);
             Some(LessMixinArguments {
-                args,
+                args: args.into_arena_slice(),
                 is_comma_separated,
-                separator_spans,
+                separator_spans: separator_spans.into_arena_slice(),
                 span: Span { start: lparen_span.start, end },
             })
         } else {
@@ -1515,9 +1520,9 @@ impl<'a> Parser<'a> {
             if semicolon_spans.is_empty() { comma_spans } else { semicolon_spans };
         debug_assert!(separator_spans.len() <= params.len());
         Ok(LessMixinParameters {
-            params,
+            params: params.into_arena_slice(),
             is_comma_separated,
-            separator_spans,
+            separator_spans: separator_spans.into_arena_slice(),
             span: Span { start: lparen_span.start, end: rparen_span.end },
         })
     }
@@ -1577,7 +1582,7 @@ impl<'a> Parse<'a> for LessMixinCallee<'a> {
         if let Some(last) = children.last() {
             span.end = last.span.end;
         }
-        Ok(LessMixinCallee { span, children })
+        Ok(LessMixinCallee { span, children: children.into_arena_slice() })
     }
 }
 
@@ -1615,7 +1620,7 @@ impl<'a> Parse<'a> for LessMixinName<'a> {
                 let name_span = Span { start: span.start + 1, end: span.end };
                 let raw = name_span.slice(input.source);
                 Ok(LessMixinName::ClassSelector(ClassSelector {
-                    name: InterpolableIdent::Literal(Ident { name: raw, raw, span: name_span }),
+                    name: InterpolableIdent::Literal(Ident { name: raw, span: name_span }),
                     span,
                 }))
             }
@@ -1642,7 +1647,7 @@ impl<'a> Parse<'a> for LessMixinName<'a> {
                     if hash.escaped { util::handle_escape_in(raw, input.allocator) } else { raw };
                 let name_span = Span { start: span.start + 1, end: span.end };
                 Ok(LessMixinName::IdSelector(IdSelector {
-                    name: InterpolableIdent::Literal(Ident { name, raw, span: name_span }),
+                    name: InterpolableIdent::Literal(Ident { name, span: name_span }),
                     span,
                 }))
             }
@@ -1869,8 +1874,11 @@ impl<'a> Parse<'a> for LessVariableDeclaration<'a> {
                     let Some(end) = end else {
                         return Err(error);
                     };
-                    let list =
-                        LessList { elements: values, comma_spans: None, span: Span { start, end } };
+                    let list = LessList {
+                        elements: values.into_arena_slice(),
+                        comma_spans: None,
+                        span: Span { start, end },
+                    };
                     (ComponentValue::LessList(list), true)
                 }
             };
@@ -1959,8 +1967,8 @@ fn wrap_less_mixin_params_into_less_list<'a>(
         let list_span =
             Span { start: elements.first().map_or(span.start, |v| v.span().start), end: span.end };
         let list = ComponentValue::LessList(LessList {
-            elements,
-            comma_spans: Some(comma_spans),
+            elements: elements.into_arena_slice(),
+            comma_spans: Some(comma_spans.into_arena_slice()),
             span: list_span,
         });
         params.push(match head {
@@ -2017,8 +2025,8 @@ fn wrap_less_mixin_args_into_less_list<'a>(
         let list_span =
             Span { start: elements.first().map_or(span.start, |v| v.span().start), end: span.end };
         let list = ComponentValue::LessList(LessList {
-            elements,
-            comma_spans: Some(comma_spans),
+            elements: elements.into_arena_slice(),
+            comma_spans: Some(comma_spans.into_arena_slice()),
             span: list_span,
         });
         args.push(match head.take() {

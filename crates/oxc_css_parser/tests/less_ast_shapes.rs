@@ -26,7 +26,7 @@ fn first_declaration_value<'a>(ss: &'a Stylesheet<'static>) -> &'a [ComponentVal
     let Statement::Declaration(decl) = &first_rule(ss).block.statements[0] else {
         panic!("expected declaration");
     };
-    &decl.value
+    decl.value
 }
 
 fn text(code: &str, span: oxc_css_parser::pos::Span) -> &str {
@@ -41,7 +41,7 @@ fn calc_parens_are_kept() {
     let [ComponentValue::Function(func)] = first_declaration_value(&ss) else {
         panic!("expected function");
     };
-    let [ComponentValue::Calc(calc)] = &func.args[..] else {
+    let [ComponentValue::Calc(calc)] = func.args else {
         panic!("expected calc, got {:?}", func.args);
     };
     let ComponentValue::CalcParenthesized(outer) = &*calc.right else {
@@ -111,8 +111,11 @@ fn slashed_combinators_keep_their_name() {
 // `@page :first { ... }` is an at-rule even when a `;` follows later.
 #[test]
 fn page_at_rule_is_not_a_variable_declaration() {
-    let ss = parse_less("@page :first { margin: 3cm; }\n@x: 1;");
-    assert!(matches!(&ss.statements[0], Statement::AtRule(at_rule) if at_rule.name.raw == "page"));
+    let code = "@page :first { margin: 3cm; }\n@x: 1;";
+    let ss = parse_less(code);
+    assert!(
+        matches!(&ss.statements[0], Statement::AtRule(at_rule) if at_rule.name.span.slice(code) == "page")
+    );
     assert!(matches!(&ss.statements[1], Statement::LessVariableDeclaration(..)));
 }
 
@@ -136,7 +139,7 @@ fn percentage_is_a_selector_outside_keyframes() {
         let ComponentValue::LessDetachedRuleset(ruleset) = value else {
             panic!("expected a detached ruleset, got {value:?}");
         };
-        let [Statement::QualifiedRule(rule)] = &ruleset.block.statements[..] else {
+        let [Statement::QualifiedRule(rule)] = ruleset.block.statements else {
             panic!("expected one rule, got {:?}", ruleset.block.statements);
         };
         text(code, rule.selector.span)
@@ -152,7 +155,7 @@ fn percentage_is_a_selector_outside_keyframes() {
     let ComponentValue::Function(func) = &decl.value else {
         panic!("expected a function, got {:?}", decl.value);
     };
-    let [arg] = &func.args[..] else {
+    let [arg] = func.args else {
         panic!("expected one argument, got {:?}", func.args);
     };
     assert_eq!(rule_selector(arg), "from, 50%");
@@ -162,11 +165,11 @@ fn percentage_is_a_selector_outside_keyframes() {
         panic!("expected a rule, got {:?}", ss.statements[2]);
     };
     let [_, ComplexSelectorChild::Combinator(..), ComplexSelectorChild::CompoundSelector(compound)] =
-        &rule.selector.selectors[0].children[..]
+        rule.selector.selectors[0].children
     else {
         panic!("expected `.a 50%`, got {:?}", rule.selector.selectors[0].children);
     };
-    let [SimpleSelector::LessPercentage(percentage)] = &compound.children[..] else {
+    let [SimpleSelector::LessPercentage(percentage)] = compound.children else {
         panic!("expected a percentage selector, got {:?}", compound.children);
     };
     assert_eq!(text(code, percentage.span), "50%");
@@ -181,7 +184,7 @@ fn percentage_is_a_selector_outside_keyframes() {
     };
     assert!(
         matches!(
-            &block.statements[..],
+            block.statements,
             [
                 Statement::KeyframeBlock(..),
                 Statement::KeyframeBlock(..),

@@ -19,7 +19,9 @@ impl<'a> Parse<'a> for ContainerCondition<'a> {
             let container_condition_not = input.parse::<ContainerConditionNot>()?;
             let span = container_condition_not.span;
             Ok(ContainerCondition {
-                conditions: input.vec1(ContainerConditionKind::Not(container_condition_not)),
+                conditions: input
+                    .vec1(ContainerConditionKind::Not(container_condition_not))
+                    .into_arena_slice(),
                 span,
             })
         } else {
@@ -46,7 +48,7 @@ impl<'a> Parse<'a> for ContainerCondition<'a> {
             if let Some(last) = conditions.last() {
                 span.end = last.span().end;
             }
-            Ok(ContainerCondition { span, conditions })
+            Ok(ContainerCondition { span, conditions: conditions.into_arena_slice() })
         }
     }
 }
@@ -165,7 +167,9 @@ impl<'a> Parse<'a> for StyleCondition<'a> {
             let style_condition_not = input.parse::<StyleConditionNot>()?;
             let span = style_condition_not.span;
             Ok(StyleCondition {
-                conditions: input.vec1(StyleConditionKind::Not(style_condition_not)),
+                conditions: input
+                    .vec1(StyleConditionKind::Not(style_condition_not))
+                    .into_arena_slice(),
                 span,
             })
         } else {
@@ -202,7 +206,7 @@ impl<'a> Parse<'a> for StyleCondition<'a> {
             if let Some(last) = conditions.last() {
                 span.end = last.span().end;
             }
-            Ok(StyleCondition { span, conditions })
+            Ok(StyleCondition { span, conditions: conditions.into_arena_slice() })
         }
     }
 }

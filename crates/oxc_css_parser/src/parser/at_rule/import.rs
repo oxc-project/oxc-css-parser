@@ -36,7 +36,7 @@ impl<'a> Parse<'a> for ImportPrelude<'a> {
                 }
                 let span = Span { start, end };
                 let raw = span.slice(input.source);
-                ImportPreludeHref::Str(InterpolableStr::Literal(Str { value: raw, raw, span }))
+                ImportPreludeHref::Str(InterpolableStr::Literal(Str { value: raw, span }))
             }
             _ => match input.try_parse(Url::parse) {
                 Ok(url) => ImportPreludeHref::Url(url),
@@ -90,7 +90,15 @@ impl<'a> Parse<'a> for ImportPrelude<'a> {
                 return Err(Error { kind: ErrorKind::ExpectRule, span: *span });
             }
             let end = values.last().map_or(start, |value| value.span().end);
-            (None, None, None, Some(ComponentValues { values, span: Span { start, end } }))
+            (
+                None,
+                None,
+                None,
+                Some(ComponentValues {
+                    values: values.into_arena_slice(),
+                    span: Span { start, end },
+                }),
+            )
         };
         if let Some(layer) = &layer {
             span.end = layer.span().end;
@@ -136,7 +144,7 @@ impl<'a> ImportPrelude<'a> {
                         let span = Span { start: ident.span.start, end };
                         ImportPreludeLayer::WithName(Function {
                             name: FunctionName::Ident(InterpolableIdent::Literal(ident)),
-                            args,
+                            args: args.into_arena_slice(),
                             span,
                         })
                     }

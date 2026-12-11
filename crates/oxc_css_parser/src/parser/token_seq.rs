@@ -52,7 +52,7 @@ impl<'a> Parser<'a> {
                 self.cursor.peek()?.span.start
             },
         };
-        Ok(TokenSeq { span, tokens })
+        Ok(TokenSeq { span, tokens: tokens.into_arena_slice() })
     }
 
     /// A raw statement prelude:
@@ -90,7 +90,7 @@ impl<'a> Parser<'a> {
             start: tokens.first().map_or(start, |token| token.span.start),
             end: tokens.last().map_or(start, |token| token.span.end),
         };
-        Ok(TokenSeq { span, tokens })
+        Ok(TokenSeq { span, tokens: tokens.into_arena_slice() })
     }
 
     /// Consume a whole interpolated string (`"a#{expr}b"`) into `tokens` as

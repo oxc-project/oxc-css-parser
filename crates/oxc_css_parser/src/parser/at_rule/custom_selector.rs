@@ -61,7 +61,11 @@ impl<'a> Parse<'a> for CustomSelectorArgs<'a> {
         }
 
         let (_, Span { end, .. }) = input.cursor.expect_r_paren()?;
-        Ok(CustomSelectorArgs { args, comma_spans, span: Span { start, end } })
+        Ok(CustomSelectorArgs {
+            args: args.into_arena_slice(),
+            comma_spans: comma_spans.into_arena_slice(),
+            span: Span { start, end },
+        })
     }
 }
 

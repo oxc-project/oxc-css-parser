@@ -159,7 +159,11 @@ impl<'a> Parser<'a> {
 
             let span = Span { start: single_value.span().start, end };
             elements.insert(0, single_value);
-            Ok(ComponentValue::SassList(SassList { span, elements, comma_spans }))
+            Ok(ComponentValue::SassList(SassList {
+                span,
+                elements: elements.into_arena_slice(),
+                comma_spans: comma_spans.map(oxc_allocator::Vec::into_arena_slice),
+            }))
         }
     }
 
@@ -212,7 +216,7 @@ impl<'a> Parser<'a> {
                             let raw = &number.raw[1..];
                             raw.parse()
                                 .map_err(|_| Error { kind: ErrorKind::InvalidNumber, span })
-                                .map(|value| ComponentValue::Number(Number { span, value, raw }))?
+                                .map(|value| ComponentValue::Number(Number { span, value }))?
                         };
                         left = ComponentValue::SassBinaryExpression(SassBinaryExpression {
                             left: self.alloc(left),
@@ -523,19 +527,18 @@ impl<'a> Parser<'a> {
             SassInterpolatedIdentElement::Static(ident) if elements.is_empty() => {
                 return Ok(InterpolableIdent::Literal(Ident {
                     name: ident.value,
-                    raw: ident.raw,
                     span: ident.span,
                 }));
             }
             SassInterpolatedIdentElement::Placeholder(placeholder) if elements.is_empty() => {
-                return Ok(InterpolableIdent::Placeholder(placeholder));
+                return Ok(InterpolableIdent::Placeholder(self.alloc(placeholder)));
             }
             first => elements.insert(0, first),
         }
-        Ok(InterpolableIdent::SassInterpolated(SassInterpolatedIdent {
-            elements,
+        Ok(InterpolableIdent::SassInterpolated(self.alloc(SassInterpolatedIdent {
+            elements: elements.into_arena_slice(),
             span: Span { start, end },
-        }))
+        })))
     }
 
     // The static/`#{…}`/placeholder element sequence after an interpolated ident's first part.
@@ -573,7 +576,7 @@ impl<'a> Parser<'a> {
     }
 
     // One `#{ <expression> }` (or css-in-js placeholder) element of an interpolated ident.
-    fn parse_sass_interpolation_element(
+    pub(super) fn parse_sass_interpolation_element(
         &mut self,
     ) -> PResult<(SassInterpolatedIdentElement<'a>, Span)> {
         debug_assert!(matches!(self.syntax, Syntax::Scss | Syntax::Sass));
@@ -619,12 +622,10 @@ impl<'a> Parser<'a> {
                 if let Some((_, colon_span)) = self.cursor.eat_colon()? {
                     let value = self.parse_maybe_sass_list(/* allow_comma */ false)?;
                     let span = Span { start: sass_var.span.start, end: value.span().end };
-                    values.push(ComponentValue::SassKeywordArgument(SassKeywordArgument {
-                        name: sass_var,
-                        colon_span,
-                        value: self.alloc(value),
-                        span,
-                    }));
+                    let value = self.alloc(value);
+                    values.push(ComponentValue::SassKeywordArgument(
+                        self.alloc(SassKeywordArgument { name: sass_var, colon_span, value, span }),
+                    ));
                 } else {
                     values.push(ComponentValue::SassVariable(sass_var));
                 }
@@ -679,8 +680,8 @@ impl<'a> Parser<'a> {
             Ok(Some(SassModuleConfig {
                 with_span,
                 lparen_span,
-                items,
-                comma_spans,
+                items: items.into_arena_slice(),
+                comma_spans: comma_spans.into_arena_slice(),
                 span: Span { start, end },
             }))
         } else {
@@ -705,7 +706,13 @@ impl<'a> Parser<'a> {
         };
 
         let span = Span { start: variable.span.start, end };
-        Ok(SassModuleConfigItem { span, variable, colon_span, value, flags })
+        Ok(SassModuleConfigItem {
+            span,
+            variable,
+            colon_span,
+            value,
+            flags: flags.into_arena_slice(),
+        })
     }
 
     /// This method will consume `)` token.
@@ -887,7 +894,12 @@ impl<'a> Parse<'a> for SassAtRootQuery<'a> {
         }
         let end = input.cursor.expect_r_paren()?.1.end;
 
-        Ok(SassAtRootQuery { modifier, colon_span, rules, span: Span { start, end } })
+        Ok(SassAtRootQuery {
+            modifier,
+            colon_span,
+            rules: rules.into_arena_slice(),
+            span: Span { start, end },
+        })
     }
 }
 
@@ -910,7 +922,11 @@ impl<'a> Parse<'a> for SassContent<'a> {
         let (_, Span { start, .. }) = input.cursor.expect_l_paren()?;
         let (args, comma_spans) = input.parse_sass_invocation_args()?;
         let (_, Span { end, .. }) = input.cursor.expect_r_paren()?;
-        Ok(SassContent { args, comma_spans, span: Span { start, end } })
+        Ok(SassContent {
+            args: args.into_arena_slice(),
+            comma_spans: comma_spans.into_arena_slice(),
+            span: Span { start, end },
+        })
     }
 }
 
@@ -946,7 +962,13 @@ impl<'a> Parse<'a> for SassEach<'a> {
         input.eat_sass_line_continuation()?;
         let expr = input.parse_maybe_sass_list(/* allow_comma */ true)?;
         let span = Span { start, end: expr.span().end };
-        Ok(SassEach { bindings, comma_spans, in_span: keyword_in_span, expr, span })
+        Ok(SassEach {
+            bindings: bindings.into_arena_slice(),
+            comma_spans: comma_spans.into_arena_slice(),
+            in_span: keyword_in_span,
+            expr,
+            span,
+        })
     }
 }
 
@@ -1079,8 +1101,8 @@ impl<'a> Parse<'a> for SassForward<'a> {
                         start,
                         end: members.last().map_or(keyword_span.end, |m| m.span().end),
                     },
-                    members,
-                    comma_spans,
+                    members: members.into_arena_slice(),
+                    comma_spans: comma_spans.into_arena_slice(),
                 })
             } else if name.eq_ignore_ascii_case("show") {
                 let keyword_span = input.cursor.bump()?.span;
@@ -1110,8 +1132,8 @@ impl<'a> Parse<'a> for SassForward<'a> {
                         start,
                         end: members.last().map_or(keyword_span.end, |m| m.span().end),
                     },
-                    members,
-                    comma_spans,
+                    members: members.into_arena_slice(),
+                    comma_spans: comma_spans.into_arena_slice(),
                 })
             } else {
                 None
@@ -1215,7 +1237,13 @@ impl<'a> Parse<'a> for SassIfAtRule<'a> {
                 .or_else(|| else_if_clauses.last().map(|else_if_clause| else_if_clause.span.end))
                 .unwrap_or(if_clause.span.end),
         };
-        Ok(SassIfAtRule { span, if_clause, else_if_clauses, else_clause, else_spans })
+        Ok(SassIfAtRule {
+            span,
+            if_clause,
+            else_if_clauses: else_if_clauses.into_arena_slice(),
+            else_clause,
+            else_spans: else_spans.into_arena_slice(),
+        })
     }
 }
 
@@ -1238,7 +1266,11 @@ impl<'a> Parse<'a> for SassImportPrelude<'a> {
         if let Some(Str { span: Span { end, .. }, .. }) = paths.last() {
             span.end = *end;
         }
-        Ok(SassImportPrelude { span, paths, comma_spans })
+        Ok(SassImportPrelude {
+            span,
+            paths: paths.into_arena_slice(),
+            comma_spans: comma_spans.into_arena_slice(),
+        })
     }
 }
 
@@ -1280,7 +1312,11 @@ impl<'a> Parse<'a> for SassIncludeArgs<'a> {
         let (_, Span { start, .. }) = input.cursor.expect_l_paren()?;
         let (args, comma_spans) = input.parse_sass_invocation_args()?;
         let (_, Span { end, .. }) = input.cursor.expect_r_paren()?;
-        Ok(SassIncludeArgs { args, comma_spans, span: Span { start, end } })
+        Ok(SassIncludeArgs {
+            args: args.into_arena_slice(),
+            comma_spans: comma_spans.into_arena_slice(),
+            span: Span { start, end },
+        })
     }
 }
 
@@ -1332,7 +1368,7 @@ impl<'a> Parse<'a> for SassInterpolatedStr<'a> {
             is_parsing_static_part = !is_parsing_static_part;
         }
 
-        Ok(SassInterpolatedStr { span, elements })
+        Ok(SassInterpolatedStr { span, elements: elements.into_arena_slice() })
     }
 }
 
@@ -1376,7 +1412,7 @@ impl<'a> Parse<'a> for SassInterpolatedUrl<'a> {
             is_parsing_static_part = !is_parsing_static_part;
         }
 
-        Ok(SassInterpolatedUrl { span, elements })
+        Ok(SassInterpolatedUrl { span, elements: elements.into_arena_slice() })
     }
 }
 
@@ -1428,7 +1464,11 @@ impl<'a> Parse<'a> for SassMap<'a> {
         debug_assert!(items.len() - comma_spans.len() <= 1);
 
         let end = input.cursor.expect_r_paren()?.1.end;
-        Ok(SassMap { items, comma_spans, span: Span { start, end } })
+        Ok(SassMap {
+            items: items.into_arena_slice(),
+            comma_spans: comma_spans.into_arena_slice(),
+            span: Span { start, end },
+        })
     }
 }
 
@@ -1472,7 +1512,12 @@ impl<'a> Parse<'a> for SassParameters<'a> {
     fn parse(input: &mut Parser<'a>) -> PResult<Self> {
         let (_, Span { start, .. }) = input.cursor.expect_l_paren()?;
         let (params, arbitrary_param, comma_spans, end) = input.parse_sass_params()?;
-        Ok(SassParameters { params, arbitrary_param, comma_spans, span: Span { start, end } })
+        Ok(SassParameters {
+            params: params.into_arena_slice(),
+            arbitrary_param,
+            comma_spans: comma_spans.into_arena_slice(),
+            span: Span { start, end },
+        })
     }
 }
 
@@ -1635,7 +1680,14 @@ impl<'a> Parse<'a> for SassVariableDeclaration<'a> {
                 .push(Error { kind: ErrorKind::UnexpectedSassFlag("global"), span });
         }
 
-        Ok(SassVariableDeclaration { span, namespace, name, colon_span, value, flags })
+        Ok(SassVariableDeclaration {
+            span,
+            namespace,
+            name,
+            colon_span,
+            value,
+            flags: flags.into_arena_slice(),
+        })
     }
 }
 

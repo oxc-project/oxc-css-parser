@@ -21,7 +21,11 @@ impl<'a> Parse<'a> for DocumentPrelude<'a> {
         if let Some(last) = matchers.last() {
             span.end = last.span().end;
         }
-        Ok(DocumentPrelude { span, matchers, comma_spans })
+        Ok(DocumentPrelude {
+            span,
+            matchers: matchers.into_arena_slice(),
+            comma_spans: comma_spans.into_arena_slice(),
+        })
     }
 }
 

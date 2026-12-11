@@ -44,7 +44,7 @@ impl<'a> Parse<'a> for PageSelector<'a> {
             }
         }
 
-        Ok(PageSelector { name, pseudo, span: Span { start, end } })
+        Ok(PageSelector { name, pseudo: pseudo.into_arena_slice(), span: Span { start, end } })
     }
 }
 
@@ -64,7 +64,11 @@ impl<'a> Parse<'a> for PageSelectorList<'a> {
         if let Some(last) = selectors.last() {
             span.end = last.span.end;
         }
-        Ok(PageSelectorList { span, selectors, comma_spans })
+        Ok(PageSelectorList {
+            span,
+            selectors: selectors.into_arena_slice(),
+            comma_spans: comma_spans.into_arena_slice(),
+        })
     }
 }
 

@@ -19,7 +19,7 @@ fn first_declaration_value<'a>(ss: &'a Stylesheet<'static>) -> &'a [ComponentVal
     let Statement::Declaration(decl) = &rule.block.statements[0] else {
         panic!("expected declaration");
     };
-    &decl.value
+    decl.value
 }
 
 // `foo.bar` with no glued call is not Sass (dart-sass rejects a plain ident
@@ -49,13 +49,14 @@ fn dotted_word_chain_parses() {
 #[test]
 fn dotted_word_with_number_tail_parses() {
     // `.10` lexes as a number, so the run is ident + number (no dot token).
-    let ss = parse_scss("a { color: sandstone.10; }");
+    let code = "a { color: sandstone.10; }";
+    let ss = parse_scss(code);
     let [ComponentValue::InterpolableIdent(_), ComponentValue::Number(number)] =
         first_declaration_value(&ss)
     else {
         panic!("expected ident/number, got {:?}", first_declaration_value(&ss));
     };
-    assert_eq!(number.raw, ".10");
+    assert_eq!(number.span.slice(code), ".10");
 }
 
 // The real namespaced forms keep their typed shapes.
@@ -68,7 +69,7 @@ fn namespaced_function_call_stays_function() {
     let Statement::Declaration(decl) = &rule.block.statements[0] else {
         panic!("expected declaration");
     };
-    let [ComponentValue::Function(func)] = &decl.value[..] else {
+    let [ComponentValue::Function(func)] = decl.value else {
         panic!("expected function");
     };
     assert!(matches!(func.name, FunctionName::SassQualifiedName(..)));
@@ -83,7 +84,7 @@ fn namespaced_variable_stays_qualified_name() {
     let Statement::Declaration(decl) = &rule.block.statements[0] else {
         panic!("expected declaration");
     };
-    assert!(matches!(&decl.value[..], [ComponentValue::SassQualifiedName(..)]));
+    assert!(matches!(decl.value, [ComponentValue::SassQualifiedName(..)]));
 }
 
 // A `.` NOT glued to a following ident is still an error.

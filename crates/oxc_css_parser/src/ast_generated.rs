@@ -1161,7 +1161,7 @@ impl NthIndex<'_> {
     }
 }
 
-impl Number<'_> {
+impl Number {
     #[inline]
     pub fn span(&self) -> Span {
         self.span
@@ -1182,7 +1182,7 @@ impl PageSelectorList<'_> {
     }
 }
 
-impl Percentage<'_> {
+impl Percentage {
     #[inline]
     pub fn span(&self) -> Span {
         self.span
@@ -1302,7 +1302,7 @@ impl QueryInParensKind<'_> {
     }
 }
 
-impl Ratio<'_> {
+impl Ratio {
     #[inline]
     pub fn span(&self) -> Span {
         self.span

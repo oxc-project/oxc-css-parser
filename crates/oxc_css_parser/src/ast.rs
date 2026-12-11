@@ -1,7 +1,7 @@
 //! All kinds of AST nodes are here.
 
 use crate::{pos::Span, tokenizer::TokenWithSpan};
-use oxc_allocator::{Box, Vec};
+use oxc_allocator::Box;
 #[cfg(feature = "serialize")]
 use serde::Serialize;
 
@@ -116,9 +116,9 @@ pub struct AttributeSelectorModifier<'a> {
 pub enum AttributeSelectorValue<'a> {
     Ident(InterpolableIdent<'a>),
     Str(InterpolableStr<'a>),
-    Number(Number<'a>),
+    Number(Number),
     Dimension(Dimension<'a>),
-    Percentage(Percentage<'a>),
+    Percentage(Percentage),
     LessEscapedStr(LessEscapedStr<'a>),
     TokenSeq(TokenSeq<'a>),
 }
@@ -128,7 +128,7 @@ pub enum AttributeSelectorValue<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct BracketBlock<'a> {
     pub span: Span,
-    pub value: Vec<'a, ComponentValue<'a>>,
+    pub value: &'a [ComponentValue<'a>],
 }
 
 #[derive(Debug)]
@@ -221,7 +221,7 @@ pub enum CombinatorKind {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct ComplexSelector<'a> {
     pub span: Span,
-    pub children: Vec<'a, ComplexSelectorChild<'a>>,
+    pub children: &'a [ComplexSelectorChild<'a>],
 }
 
 #[derive(Debug)]
@@ -264,14 +264,14 @@ pub enum ComponentValue<'a> {
     LessPropertyVariable(LessPropertyVariable<'a>),
     LessVariable(LessVariable<'a>),
     LessVariableVariable(LessVariableVariable<'a>),
-    Number(Number<'a>),
-    Percentage(Percentage<'a>),
+    Number(Number),
+    Percentage(Percentage),
     Placeholder(Placeholder<'a>),
     PostcssSimpleVar(PostcssSimpleVar<'a>),
-    Ratio(Ratio<'a>),
+    Ratio(Ratio),
     SassArbitraryArgument(SassArbitraryArgument<'a>),
     SassBinaryExpression(SassBinaryExpression<'a>),
-    SassKeywordArgument(SassKeywordArgument<'a>),
+    SassKeywordArgument(Box<'a, SassKeywordArgument<'a>>),
     SassList(SassList<'a>),
     SassMap(SassMap<'a>),
     SassQualifiedName(Box<'a, SassQualifiedName<'a>>),
@@ -281,7 +281,7 @@ pub enum ComponentValue<'a> {
     SassUnaryExpression(SassUnaryExpression<'a>),
     SassVariable(SassVariable<'a>),
     TokenWithSpan(TokenWithSpan<'a>),
-    UnicodeRange(UnicodeRange<'a>),
+    UnicodeRange(Box<'a, UnicodeRange<'a>>),
     Url(Box<'a, Url<'a>>),
 }
 
@@ -290,7 +290,7 @@ pub enum ComponentValue<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct ComponentValues<'a> {
     pub span: Span,
-    pub values: Vec<'a, ComponentValue<'a>>,
+    pub values: &'a [ComponentValue<'a>],
 }
 
 #[derive(Debug)]
@@ -298,7 +298,7 @@ pub struct ComponentValues<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct CompoundSelector<'a> {
     pub span: Span,
-    pub children: Vec<'a, SimpleSelector<'a>>,
+    pub children: &'a [SimpleSelector<'a>],
 }
 
 #[derive(Debug)]
@@ -306,8 +306,8 @@ pub struct CompoundSelector<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct CompoundSelectorList<'a> {
     pub span: Span,
-    pub selectors: Vec<'a, CompoundSelector<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub selectors: &'a [CompoundSelector<'a>],
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -315,7 +315,7 @@ pub struct CompoundSelectorList<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct ContainerCondition<'a> {
     pub span: Span,
-    pub conditions: Vec<'a, ContainerConditionKind<'a>>,
+    pub conditions: &'a [ContainerConditionKind<'a>],
 }
 
 #[derive(Debug)]
@@ -405,8 +405,8 @@ pub struct CustomSelectorArg<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct CustomSelectorArgs<'a> {
     pub span: Span,
-    pub args: Vec<'a, CustomSelectorArg<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub args: &'a [CustomSelectorArg<'a>],
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -424,19 +424,19 @@ pub struct CustomSelectorPrelude<'a> {
 pub struct Declaration<'a> {
     pub span: Span,
     pub name: InterpolableIdent<'a>,
-    /// Scss / Less only: the IE `*` hack prefix (`*color: red`).
+    /// Scss / Less only: the name has the IE `*` hack prefix (`*color: red`).
     /// In Css the sigil is part of the postcss property name (AGENTS.md "Acceptance").
-    #[cfg_attr(feature = "serialize", serde(skip_serializing_if = "Option::is_none"))]
-    pub name_prefix: Option<char>,
-    pub name_suffix: Option<char>,
+    pub name_prefix: bool,
+    /// The name has a glued `*` suffix (Tailwind's `--color-*: initial`).
+    pub name_suffix: bool,
     pub colon_span: Span,
-    pub value: Vec<'a, ComponentValue<'a>>,
+    pub value: &'a [ComponentValue<'a>],
     /// The typed `<declaration-value>` grammar did not read all of `value`,
     /// so it is the raw token run: a custom property or `progid:` filter
     /// (any syntax; Scss reads a custom property as text like dart-sass),
     /// or Css's `<any-value>` fallback for a normal property.
     pub value_is_raw: bool,
-    pub important: Option<ImportantAnnotation<'a>>,
+    pub important: Option<Box<'a, ImportantAnnotation<'a>>>,
     pub less_property_merge: Option<LessPropertyMerge>,
 }
 
@@ -461,7 +461,7 @@ pub enum DelimiterKind {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct Dimension<'a> {
     pub span: Span,
-    pub value: Number<'a>,
+    pub value: Number,
     pub unit: Ident<'a>,
     pub kind: DimensionKind,
 }
@@ -483,8 +483,8 @@ pub enum DimensionKind {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct DocumentPrelude<'a> {
     pub span: Span,
-    pub matchers: Vec<'a, DocumentPreludeMatcher<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub matchers: &'a [DocumentPreludeMatcher<'a>],
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -509,7 +509,7 @@ pub enum FontFamilyName<'a> {
 pub struct Function<'a> {
     pub span: Span,
     pub name: FunctionName<'a>,
-    pub args: Vec<'a, ComponentValue<'a>>,
+    pub args: &'a [ComponentValue<'a>],
 }
 
 #[derive(Debug)]
@@ -537,7 +537,6 @@ pub struct HexColor<'a> {
 pub struct Ident<'a> {
     pub span: Span,
     pub name: &'a str,
-    pub raw: &'a str,
 }
 
 #[derive(Debug)]
@@ -598,9 +597,9 @@ pub enum ImportPreludeSupportsKind<'a> {
 #[cfg_attr(feature = "serialize", serde(untagged))]
 pub enum InterpolableIdent<'a> {
     Literal(Ident<'a>),
-    SassInterpolated(SassInterpolatedIdent<'a>),
-    LessInterpolated(LessInterpolatedIdent<'a>),
-    Placeholder(Placeholder<'a>),
+    SassInterpolated(Box<'a, SassInterpolatedIdent<'a>>),
+    LessInterpolated(Box<'a, LessInterpolatedIdent<'a>>),
+    Placeholder(Box<'a, Placeholder<'a>>),
 }
 
 impl InterpolableIdent<'_> {
@@ -654,7 +653,6 @@ pub struct Placeholder<'a> {
 pub struct InterpolableIdentStaticPart<'a> {
     pub span: Span,
     pub value: &'a str,
-    pub raw: &'a str,
 }
 
 #[derive(Debug)]
@@ -672,7 +670,6 @@ pub enum InterpolableStr<'a> {
 pub struct InterpolableStrStaticPart<'a> {
     pub span: Span,
     pub value: &'a str,
-    pub raw: &'a str,
 }
 
 #[derive(Debug)]
@@ -681,7 +678,6 @@ pub struct InterpolableStrStaticPart<'a> {
 pub struct InterpolableUrlStaticPart<'a> {
     pub span: Span,
     pub value: &'a str,
-    pub raw: &'a str,
 }
 
 #[derive(Debug)]
@@ -705,8 +701,8 @@ pub struct ImportantAnnotation<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct KeyframeBlock<'a> {
     pub span: Span,
-    pub selectors: Vec<'a, KeyframeSelector<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub selectors: &'a [KeyframeSelector<'a>],
+    pub comma_spans: &'a [Span],
     pub block: SimpleBlock<'a>,
 }
 
@@ -715,7 +711,7 @@ pub struct KeyframeBlock<'a> {
 #[cfg_attr(feature = "serialize", serde(untagged))]
 pub enum KeyframeSelector<'a> {
     Ident(InterpolableIdent<'a>),
-    Percentage(Percentage<'a>),
+    Percentage(Percentage),
     TimelineRange(KeyframeTimelineRange<'a>),
 }
 
@@ -727,7 +723,7 @@ pub enum KeyframeSelector<'a> {
 pub struct KeyframeTimelineRange<'a> {
     pub span: Span,
     pub name: InterpolableIdent<'a>,
-    pub percentage: Percentage<'a>,
+    pub percentage: Percentage,
 }
 
 #[derive(Debug)]
@@ -753,8 +749,8 @@ pub enum LanguageRange<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct LanguageRangeList<'a> {
     pub span: Span,
-    pub ranges: Vec<'a, LanguageRange<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub ranges: &'a [LanguageRange<'a>],
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -762,7 +758,7 @@ pub struct LanguageRangeList<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct LayerName<'a> {
     pub span: Span,
-    pub idents: Vec<'a, InterpolableIdent<'a>>,
+    pub idents: &'a [InterpolableIdent<'a>],
 }
 
 #[derive(Debug)]
@@ -770,8 +766,8 @@ pub struct LayerName<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct LayerNames<'a> {
     pub span: Span,
-    pub names: Vec<'a, LayerName<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub names: &'a [LayerName<'a>],
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -850,9 +846,9 @@ pub struct LessConditionalQualifiedRule<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct LessConditions<'a> {
     pub span: Span,
-    pub conditions: Vec<'a, LessCondition<'a>>,
+    pub conditions: &'a [LessCondition<'a>],
     pub when_span: Span,
-    pub comma_spans: Vec<'a, Span>,
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -885,8 +881,8 @@ pub struct LessExtend<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct LessExtendList<'a> {
     pub span: Span,
-    pub elements: Vec<'a, LessExtend<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub elements: &'a [LessExtend<'a>],
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -911,8 +907,8 @@ pub struct LessFormatFunction {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct LessImportOptions<'a> {
     pub span: Span,
-    pub names: Vec<'a, Ident<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub names: &'a [Ident<'a>],
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -930,7 +926,7 @@ pub struct LessImportPrelude<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct LessInterpolatedIdent<'a> {
     pub span: Span,
-    pub elements: Vec<'a, LessInterpolatedIdentElement<'a>>,
+    pub elements: &'a [LessInterpolatedIdentElement<'a>],
 }
 
 #[derive(Debug)]
@@ -947,7 +943,7 @@ pub enum LessInterpolatedIdentElement<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct LessInterpolatedStr<'a> {
     pub span: Span,
-    pub elements: Vec<'a, LessInterpolatedStrElement<'a>>,
+    pub elements: &'a [LessInterpolatedStrElement<'a>],
 }
 
 #[derive(Debug)]
@@ -974,8 +970,8 @@ pub struct LessJavaScriptSnippet<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct LessList<'a> {
     pub span: Span,
-    pub elements: Vec<'a, ComponentValue<'a>>,
-    pub comma_spans: Option<Vec<'a, Span>>,
+    pub elements: &'a [ComponentValue<'a>],
+    pub comma_spans: Option<&'a [Span]>,
 }
 
 #[derive(Debug)]
@@ -1009,7 +1005,7 @@ pub enum LessLookupName<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct LessLookups<'a> {
     pub span: Span,
-    pub lookups: Vec<'a, LessLookup<'a>>,
+    pub lookups: &'a [LessLookup<'a>],
 }
 
 #[derive(Debug)]
@@ -1026,9 +1022,9 @@ pub enum LessMixinArgument<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct LessMixinArguments<'a> {
     pub span: Span,
-    pub args: Vec<'a, LessMixinArgument<'a>>,
+    pub args: &'a [LessMixinArgument<'a>],
     pub is_comma_separated: bool,
-    pub separator_spans: Vec<'a, Span>,
+    pub separator_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -1046,7 +1042,7 @@ pub struct LessMixinCall<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct LessMixinCallee<'a> {
     pub span: Span,
-    pub children: Vec<'a, LessMixinCalleeChild<'a>>,
+    pub children: &'a [LessMixinCalleeChild<'a>],
 }
 
 #[derive(Debug)]
@@ -1119,9 +1115,9 @@ pub enum LessMixinParameter<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct LessMixinParameters<'a> {
     pub span: Span,
-    pub params: Vec<'a, LessMixinParameter<'a>>,
+    pub params: &'a [LessMixinParameter<'a>],
     pub is_comma_separated: bool,
-    pub separator_spans: Vec<'a, Span>,
+    pub separator_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -1338,7 +1334,7 @@ pub struct MediaAnd<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct MediaCondition<'a> {
     pub span: Span,
-    pub conditions: Vec<'a, MediaConditionKind<'a>>,
+    pub conditions: &'a [MediaConditionKind<'a>],
 }
 
 #[derive(Debug)]
@@ -1491,8 +1487,8 @@ pub enum MediaQuery<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct MediaQueryList<'a> {
     pub span: Span,
-    pub queries: Vec<'a, MediaQuery<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub queries: &'a [MediaQuery<'a>],
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -1568,7 +1564,7 @@ pub struct Nth<'a> {
 pub enum NthIndex<'a> {
     Odd(Ident<'a>),
     Even(Ident<'a>),
-    Integer(Number<'a>),
+    Integer(Number),
     AnPlusB(AnPlusB),
 }
 
@@ -1583,10 +1579,9 @@ pub struct NthMatcher<'a> {
 #[derive(Debug)]
 #[cfg_attr(feature = "serialize", derive(Serialize))]
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
-pub struct Number<'a> {
+pub struct Number {
     pub span: Span,
     pub value: f32,
-    pub raw: &'a str,
 }
 
 #[derive(Debug)]
@@ -1595,7 +1590,7 @@ pub struct Number<'a> {
 pub struct PageSelector<'a> {
     pub span: Span,
     pub name: Option<InterpolableIdent<'a>>,
-    pub pseudo: Vec<'a, PseudoPage<'a>>,
+    pub pseudo: &'a [PseudoPage<'a>],
 }
 
 #[derive(Debug)]
@@ -1603,16 +1598,16 @@ pub struct PageSelector<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct PageSelectorList<'a> {
     pub span: Span,
-    pub selectors: Vec<'a, PageSelector<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub selectors: &'a [PageSelector<'a>],
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
 #[cfg_attr(feature = "serialize", derive(Serialize))]
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
-pub struct Percentage<'a> {
+pub struct Percentage {
     pub span: Span,
-    pub value: Number<'a>,
+    pub value: Number,
 }
 
 #[derive(Debug)]
@@ -1630,7 +1625,7 @@ pub struct PostcssSimpleVarDeclaration<'a> {
     pub span: Span,
     pub name: PostcssSimpleVar<'a>,
     pub colon_span: Span,
-    pub value: Vec<'a, ComponentValue<'a>>,
+    pub value: &'a [ComponentValue<'a>],
     /// The typed `<declaration-value>` grammar did not read all of `value`,
     /// so it is the raw token run used by postcss-simple-vars for textual substitution.
     pub value_is_raw: bool,
@@ -1663,7 +1658,7 @@ pub enum PseudoClassSelectorArgKind<'a> {
     Ident(InterpolableIdent<'a>),
     LanguageRangeList(LanguageRangeList<'a>),
     Nth(Nth<'a>),
-    Number(Number<'a>),
+    Number(Number),
     RelativeSelectorList(RelativeSelectorList<'a>),
     SelectorList(SelectorList<'a>),
     LessExtendList(LessExtendList<'a>),
@@ -1707,7 +1702,7 @@ pub enum PseudoElementSelectorArgKind<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct IdentList<'a> {
     pub span: Span,
-    pub idents: Vec<'a, InterpolableIdent<'a>>,
+    pub idents: &'a [InterpolableIdent<'a>],
 }
 
 #[derive(Debug)]
@@ -1752,11 +1747,11 @@ pub enum QueryInParensKind<'a> {
 #[derive(Debug)]
 #[cfg_attr(feature = "serialize", derive(Serialize))]
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
-pub struct Ratio<'a> {
+pub struct Ratio {
     pub span: Span,
-    pub numerator: Number<'a>,
+    pub numerator: Number,
     pub solidus_span: Span,
-    pub denominator: Number<'a>,
+    pub denominator: Number,
 }
 
 #[derive(Debug)]
@@ -1773,8 +1768,8 @@ pub struct RelativeSelector<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct RelativeSelectorList<'a> {
     pub span: Span,
-    pub selectors: Vec<'a, RelativeSelector<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub selectors: &'a [RelativeSelector<'a>],
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -1817,7 +1812,7 @@ pub struct SassAtRootQuery<'a> {
     pub modifier: SassAtRootQueryModifier,
     pub colon_span: Span,
     /// space-separated rule names
-    pub rules: Vec<'a, SassAtRootQueryRule<'a>>,
+    pub rules: &'a [SassAtRootQueryRule<'a>],
 }
 
 #[derive(Debug)]
@@ -1893,8 +1888,8 @@ pub struct SassConditionalClause<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct SassContent<'a> {
     pub span: Span,
-    pub args: Vec<'a, ComponentValue<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub args: &'a [ComponentValue<'a>],
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -1902,8 +1897,8 @@ pub struct SassContent<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct SassEach<'a> {
     pub span: Span,
-    pub bindings: Vec<'a, SassVariable<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub bindings: &'a [SassVariable<'a>],
+    pub comma_spans: &'a [Span],
     pub in_span: Span,
     pub expr: ComponentValue<'a>,
 }
@@ -1986,8 +1981,8 @@ pub struct SassForwardPrefix<'a> {
 pub struct SassForwardVisibility<'a> {
     pub span: Span,
     pub modifier: SassForwardVisibilityModifier,
-    pub members: Vec<'a, SassForwardMember<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub members: &'a [SassForwardMember<'a>],
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -2020,9 +2015,9 @@ pub struct SassFunction<'a> {
 pub struct SassIfAtRule<'a> {
     pub span: Span,
     pub if_clause: SassConditionalClause<'a>,
-    pub else_if_clauses: Vec<'a, SassConditionalClause<'a>>,
+    pub else_if_clauses: &'a [SassConditionalClause<'a>],
     pub else_clause: Option<SimpleBlock<'a>>,
-    pub else_spans: Vec<'a, Span>,
+    pub else_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -2030,8 +2025,8 @@ pub struct SassIfAtRule<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct SassImportPrelude<'a> {
     pub span: Span,
-    pub paths: Vec<'a, Str<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub paths: &'a [Str<'a>],
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -2049,8 +2044,8 @@ pub struct SassInclude<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct SassIncludeArgs<'a> {
     pub span: Span,
-    pub args: Vec<'a, ComponentValue<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub args: &'a [ComponentValue<'a>],
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -2067,7 +2062,7 @@ pub struct SassIncludeContentBlockParams<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct SassInterpolatedIdent<'a> {
     pub span: Span,
-    pub elements: Vec<'a, SassInterpolatedIdentElement<'a>>,
+    pub elements: &'a [SassInterpolatedIdentElement<'a>],
 }
 
 #[derive(Debug)]
@@ -2085,7 +2080,7 @@ pub enum SassInterpolatedIdentElement<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct SassInterpolatedStr<'a> {
     pub span: Span,
-    pub elements: Vec<'a, SassInterpolatedStrElement<'a>>,
+    pub elements: &'a [SassInterpolatedStrElement<'a>],
 }
 
 #[derive(Debug)]
@@ -2101,7 +2096,7 @@ pub enum SassInterpolatedStrElement<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct SassInterpolatedUrl<'a> {
     pub span: Span,
-    pub elements: Vec<'a, SassInterpolatedUrlElement<'a>>,
+    pub elements: &'a [SassInterpolatedUrlElement<'a>],
 }
 
 #[derive(Debug)]
@@ -2137,8 +2132,8 @@ pub struct SassKeywordArgument<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct SassList<'a> {
     pub span: Span,
-    pub elements: Vec<'a, ComponentValue<'a>>,
-    pub comma_spans: Option<Vec<'a, Span>>,
+    pub elements: &'a [ComponentValue<'a>],
+    pub comma_spans: Option<&'a [Span]>,
 }
 
 #[derive(Debug)]
@@ -2146,8 +2141,8 @@ pub struct SassList<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct SassMap<'a> {
     pub span: Span,
-    pub items: Vec<'a, SassMapItem<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub items: &'a [SassMapItem<'a>],
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -2176,8 +2171,8 @@ pub struct SassModuleConfig<'a> {
     pub span: Span,
     pub with_span: Span,
     pub lparen_span: Span,
-    pub items: Vec<'a, SassModuleConfigItem<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub items: &'a [SassModuleConfigItem<'a>],
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -2188,7 +2183,7 @@ pub struct SassModuleConfigItem<'a> {
     pub variable: SassVariable<'a>,
     pub colon_span: Span,
     pub value: ComponentValue<'a>,
-    pub flags: Vec<'a, SassFlag<'a>>,
+    pub flags: &'a [SassFlag<'a>],
 }
 
 #[derive(Debug)]
@@ -2230,9 +2225,9 @@ pub struct SassParameterDefaultValue<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct SassParameters<'a> {
     pub span: Span,
-    pub params: Vec<'a, SassParameter<'a>>,
+    pub params: &'a [SassParameter<'a>],
     pub arbitrary_param: Option<SassArbitraryParameter<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -2336,7 +2331,7 @@ pub struct SassVariableDeclaration<'a> {
     pub name: SassVariable<'a>,
     pub colon_span: Span,
     pub value: ComponentValue<'a>,
-    pub flags: Vec<'a, SassFlag<'a>>,
+    pub flags: &'a [SassFlag<'a>],
 }
 
 #[derive(Debug)]
@@ -2380,8 +2375,8 @@ pub struct ScopeStartWithEnd<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct SelectorList<'a> {
     pub span: Span,
-    pub selectors: Vec<'a, ComplexSelector<'a>>,
-    pub comma_spans: Vec<'a, Span>,
+    pub selectors: &'a [ComplexSelector<'a>],
+    pub comma_spans: &'a [Span],
 }
 
 #[derive(Debug)]
@@ -2389,7 +2384,7 @@ pub struct SelectorList<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct SimpleBlock<'a> {
     pub span: Span,
-    pub statements: Vec<'a, Statement<'a>>,
+    pub statements: &'a [Statement<'a>],
 }
 
 #[derive(Debug)]
@@ -2404,7 +2399,7 @@ pub enum SimpleSelector<'a> {
     PseudoElement(Box<'a, PseudoElementSelector<'a>>),
     Nesting(NestingSelector<'a>),
     /// less.js accepts a percentage as a selector element, e.g. `@f: { 50% {} }`
-    LessPercentage(Percentage<'a>),
+    LessPercentage(Percentage),
     SassPlaceholder(SassPlaceholderSelector<'a>),
 }
 
@@ -2412,13 +2407,13 @@ pub enum SimpleSelector<'a> {
 #[cfg_attr(feature = "serialize", derive(Serialize))]
 #[cfg_attr(feature = "serialize", serde(untagged))]
 pub enum Statement<'a> {
-    AtRule(AtRule<'a>),
+    AtRule(Box<'a, AtRule<'a>>),
     Declaration(Declaration<'a>),
     KeyframeBlock(KeyframeBlock<'a>),
-    LessConditionalQualifiedRule(LessConditionalQualifiedRule<'a>),
-    LessExtendRule(LessExtendRule<'a>),
+    LessConditionalQualifiedRule(Box<'a, LessConditionalQualifiedRule<'a>>),
+    LessExtendRule(Box<'a, LessExtendRule<'a>>),
     LessFunctionCall(Function<'a>),
-    LessMixinCall(LessMixinCall<'a>),
+    LessMixinCall(Box<'a, LessMixinCall<'a>>),
     LessMixinDefinition(Box<'a, LessMixinDefinition<'a>>),
     LessVariableCall(LessVariableCall<'a>),
     LessVariableDeclaration(Box<'a, LessVariableDeclaration<'a>>),
@@ -2437,7 +2432,6 @@ pub enum Statement<'a> {
 pub struct Str<'a> {
     pub span: Span,
     pub value: &'a str,
-    pub raw: &'a str,
 }
 
 #[derive(Debug)]
@@ -2445,7 +2439,7 @@ pub struct Str<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct StyleCondition<'a> {
     pub span: Span,
-    pub conditions: Vec<'a, StyleConditionKind<'a>>,
+    pub conditions: &'a [StyleConditionKind<'a>],
 }
 
 #[derive(Debug)]
@@ -2517,7 +2511,7 @@ pub enum StyleQuery<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct Stylesheet<'a> {
     pub span: Span,
-    pub statements: Vec<'a, Statement<'a>>,
+    pub statements: &'a [Statement<'a>],
 }
 
 #[derive(Debug)]
@@ -2534,7 +2528,7 @@ pub struct SupportsAnd<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct SupportsCondition<'a> {
     pub span: Span,
-    pub conditions: Vec<'a, SupportsConditionKind<'a>>,
+    pub conditions: &'a [SupportsConditionKind<'a>],
 }
 
 #[derive(Debug)]
@@ -2608,7 +2602,7 @@ pub struct TagNameSelector<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct TokenSeq<'a> {
     pub span: Span,
-    pub tokens: Vec<'a, TokenWithSpan<'a>>,
+    pub tokens: &'a [TokenWithSpan<'a>],
 }
 
 #[derive(Debug)]
@@ -2636,7 +2630,7 @@ pub struct UnicodeRange<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct UniversalSelector<'a> {
     pub span: Span,
-    pub prefix: Option<NsPrefix<'a>>,
+    pub prefix: Option<Box<'a, NsPrefix<'a>>>,
 }
 
 #[derive(Debug)]
@@ -2675,7 +2669,7 @@ pub struct UnknownSassAtRule<'a> {
 #[cfg_attr(feature = "serialize", serde(tag = "type", rename_all = "camelCase"))]
 pub struct UnquotedFontFamilyName<'a> {
     pub span: Span,
-    pub idents: Vec<'a, InterpolableIdent<'a>>,
+    pub idents: &'a [InterpolableIdent<'a>],
 }
 
 #[derive(Debug)]
@@ -2685,7 +2679,7 @@ pub struct Url<'a> {
     pub span: Span,
     pub name: Ident<'a>,
     pub value: Option<UrlValue<'a>>,
-    pub modifiers: Vec<'a, UrlModifier<'a>>,
+    pub modifiers: &'a [UrlModifier<'a>],
 }
 
 #[derive(Debug)]
@@ -2703,7 +2697,6 @@ pub enum UrlModifier<'a> {
 pub struct UrlRaw<'a> {
     pub span: Span,
     pub value: &'a str,
-    pub raw: &'a str,
 }
 
 #[derive(Debug)]
@@ -2722,12 +2715,27 @@ pub enum UrlValue<'a> {
 pub struct WqName<'a> {
     pub span: Span,
     pub name: InterpolableIdent<'a>,
-    pub prefix: Option<NsPrefix<'a>>,
+    pub prefix: Option<Box<'a, NsPrefix<'a>>>,
 }
 
 #[cfg(target_pointer_width = "64")]
 const _: () = {
-    assert!(size_of::<SimpleSelector<'static>>() == 120);
-    assert!(size_of::<MediaFeature<'static>>() == 64);
-    assert!(size_of::<MediaQuery<'static>>() == 80);
+    assert!(size_of::<Statement<'static>>() == 88);
+    assert!(size_of::<Declaration<'static>>() == 88);
+    assert!(size_of::<QualifiedRule<'static>>() == 72);
+    assert!(size_of::<SimpleBlock<'static>>() == 24);
+    assert!(size_of::<ComponentValue<'static>>() == 56);
+    assert!(size_of::<Function<'static>>() == 56);
+    assert!(size_of::<Dimension<'static>>() == 48);
+    assert!(size_of::<Ident<'static>>() == 24);
+    assert!(size_of::<InterpolableIdent<'static>>() == 32);
+    assert!(size_of::<Number>() == 12);
+    assert!(size_of::<Str<'static>>() == 24);
+    assert!(size_of::<SelectorList<'static>>() == 40);
+    assert!(size_of::<ComplexSelector<'static>>() == 24);
+    assert!(size_of::<ComplexSelectorChild<'static>>() == 24);
+    assert!(size_of::<CompoundSelector<'static>>() == 24);
+    assert!(size_of::<SimpleSelector<'static>>() == 56);
+    assert!(size_of::<MediaQuery<'static>>() == 56);
+    assert!(size_of::<MediaFeature<'static>>() == 48);
 };

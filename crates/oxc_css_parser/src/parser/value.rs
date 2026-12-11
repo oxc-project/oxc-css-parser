@@ -1,4 +1,4 @@
-use super::{Parser, state::QualifiedRuleContext};
+use super::{Parser, drain_to_arena, state::QualifiedRuleContext};
 use crate::{
     Parse, Syntax,
     ast::*,
@@ -318,8 +318,7 @@ impl<'a> Parser<'a> {
                             && span.start == ident_end =>
                     {
                         if let InterpolableIdent::Literal(module) = &ident {
-                            let module =
-                                Ident { name: module.name, raw: module.raw, span: module.span };
+                            let module = Ident { name: module.name, span: module.span };
                             // A namespaced member is `foo.$var` or a glued
                             // call `foo.bar(...)`.
                             let qualified = self.try_parse(|parser| {
@@ -336,7 +335,7 @@ impl<'a> Parser<'a> {
                                     let span = Span { start: name.span.start, end };
                                     Ok(ComponentValue::Function(Function {
                                         name: FunctionName::SassQualifiedName(parser.alloc(name)),
-                                        args,
+                                        args: args.into_arena_slice(),
                                         span,
                                     }))
                                 } else {
@@ -359,7 +358,9 @@ impl<'a> Parser<'a> {
                     _ => {}
                 }
                 match ident {
-                    InterpolableIdent::Literal(ident) if ident.raw.eq_ignore_ascii_case("u") => {
+                    InterpolableIdent::Literal(ident)
+                        if ident.span.slice(self.source).eq_ignore_ascii_case("u") =>
+                    {
                         match self.cursor.peek()? {
                             TokenWithSpan { token: Token::Plus(..), span }
                                 if span.start == ident_end =>
@@ -617,8 +618,9 @@ impl<'a> Parser<'a> {
                     let id_selector = self.parse().map(ComponentValue::IdSelector)?;
                     self.vec1(id_selector)
                 }
-                InterpolableIdent::Literal(Ident { raw: "boolean" | "if", .. })
-                    if self.syntax == Syntax::Less =>
+                InterpolableIdent::Literal(ident)
+                    if self.syntax == Syntax::Less
+                        && matches!(ident.span.slice(self.source), "boolean" | "if") =>
                 {
                     let less_condition = self.parse_less_condition(false)?;
                     let condition = ComponentValue::LessCondition(self.alloc(less_condition));
@@ -631,7 +633,7 @@ impl<'a> Parser<'a> {
         };
         let end = self.cursor.expect_r_paren()?.1.end;
         let span = Span { start: name.span().start, end };
-        Ok(Function { name: FunctionName::Ident(name), args, span })
+        Ok(Function { name: FunctionName::Ident(name), args: args.into_arena_slice(), span })
     }
 
     /// The `calc()`-family argument list: comma-delimited calc expressions,
@@ -677,7 +679,7 @@ impl<'a> Parser<'a> {
     /// `-c-calc(@#$)`, `url(fn("s"))`), re-parse the contents as raw tokens.
     pub(super) fn parse_function_typed_or_raw(&mut self, name: Ident<'a>) -> PResult<Function<'a>> {
         #[expect(clippy::unnecessary_struct_initialization, reason = "`Ident` is not `Copy`")]
-        let name_copy = Ident { name: name.name, raw: name.raw, span: name.span };
+        let name_copy = Ident { name: name.name, span: name.span };
         match self.try_parse(|p| p.parse_function(InterpolableIdent::Literal(name))) {
             Ok(function) => Ok(function),
             // Keep a typed failure at EOF over the raw one (which stops at a stray `}`),
@@ -704,7 +706,7 @@ impl<'a> Parser<'a> {
         self.parse_raw_function_args_into(&mut args)?;
         let end = self.cursor.expect_r_paren()?.1.end;
         let span = Span { start: name.span().start, end };
-        Ok(Function { name: FunctionName::Ident(name), args, span })
+        Ok(Function { name: FunctionName::Ident(name), args: args.into_arena_slice(), span })
     }
 
     /// IE filter syntax `progid:DXImageTransform.Microsoft.f(...)`, optionally
@@ -742,7 +744,11 @@ impl<'a> Parser<'a> {
         self.parse_raw_function_args_into(&mut args)?;
         let end = self.cursor.expect_r_paren()?.1.end;
         let span = Span { start: name.span.start, end };
-        Ok(Function { name: FunctionName::Ident(InterpolableIdent::Literal(name)), args, span })
+        Ok(Function {
+            name: FunctionName::Ident(InterpolableIdent::Literal(name)),
+            args: args.into_arena_slice(),
+            span,
+        })
     }
 
     /// Consume function contents as preserved tokens, balancing pairs, until
@@ -779,27 +785,38 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_function_args(
         &mut self,
     ) -> PResult<oxc_allocator::Vec<'a, ComponentValue<'a>>> {
-        let mut values = self.vec_with_capacity(4);
+        let start = self.value_scratch.len();
+        let result = self.push_function_args();
+        drain_to_arena(&mut self.value_scratch, start, result, self.allocator)
+            .map(|(list, ())| list)
+    }
+
+    fn push_function_args(&mut self) -> PResult<()> {
         loop {
             match &self.cursor.peek()?.token {
                 Token::RParen(..) | Token::Eof(..) => break,
                 Token::Semicolon(..) => {
-                    values.push(self.parse().map(ComponentValue::Delimiter)?);
+                    let value = self.parse().map(ComponentValue::Delimiter)?;
+                    self.value_scratch.push(value);
                 }
                 Token::Exclamation(..) if matches!(self.syntax, Syntax::Scss | Syntax::Sass) => {
                     // while this syntax is weird, Bootstrap is actually using it
-                    values.push(self.parse().map(ComponentValue::ImportantAnnotation)?);
+                    let value = self.parse().map(ComponentValue::ImportantAnnotation)?;
+                    self.value_scratch.push(value);
                 }
                 Token::LBrace(..) if self.syntax == Syntax::Less => {
-                    values.push(self.parse().map(ComponentValue::LessDetachedRuleset)?);
+                    let value = self.parse().map(ComponentValue::LessDetachedRuleset)?;
+                    self.value_scratch.push(value);
                 }
                 Token::Dot(..) | Token::NumberSign(..) if self.syntax == Syntax::Less => {
                     if let Ok(mixin) = self.try_parse(Parser::parse_less_anonymous_mixin) {
-                        values.push(ComponentValue::LessAnonymousMixin(self.alloc(mixin)));
+                        self.value_scratch
+                            .push(ComponentValue::LessAnonymousMixin(self.alloc(mixin)));
                     } else if let Ok(value) = self.try_parse(ComponentValue::parse) {
-                        values.push(value);
+                        self.value_scratch.push(value);
                     } else {
-                        values.push(ComponentValue::TokenWithSpan(self.cursor.bump()?));
+                        let value = ComponentValue::TokenWithSpan(self.cursor.bump()?);
+                        self.value_scratch.push(value);
                     }
                 }
                 Token::Indent(..) | Token::Dedent(..) | Token::Linebreak(..) => {
@@ -822,14 +839,15 @@ impl<'a> Parser<'a> {
                             return Err(error);
                         }
                         Err(_) => {
-                            values.push(ComponentValue::TokenWithSpan(self.cursor.bump()?));
+                            let value = ComponentValue::TokenWithSpan(self.cursor.bump()?);
+                            self.value_scratch.push(value);
                             continue;
                         }
                     };
                     if matches!(self.syntax, Syntax::Scss | Syntax::Sass) {
                         if let Some((_, mut span)) = self.cursor.eat_dot_dot_dot()? {
                             span.start = value.span().start;
-                            values.push(ComponentValue::SassArbitraryArgument(
+                            self.value_scratch.push(ComponentValue::SassArbitraryArgument(
                                 SassArbitraryArgument { value: self.alloc(value), span },
                             ));
                         } else if let ComponentValue::SassVariable(sass_var) = value {
@@ -837,32 +855,33 @@ impl<'a> Parser<'a> {
                                 let value = self.parse::<ComponentValue>()?;
                                 let span =
                                     Span { start: sass_var.span.start, end: value.span().end };
-                                values.push(ComponentValue::SassKeywordArgument(
-                                    SassKeywordArgument {
+                                let value = self.alloc(value);
+                                self.value_scratch.push(ComponentValue::SassKeywordArgument(
+                                    self.alloc(SassKeywordArgument {
                                         name: sass_var,
                                         colon_span,
-                                        value: self.alloc(value),
+                                        value,
                                         span,
-                                    },
+                                    }),
                                 ));
                             } else {
-                                values.push(ComponentValue::SassVariable(sass_var));
+                                self.value_scratch.push(ComponentValue::SassVariable(sass_var));
                             }
                         } else {
-                            values.push(value);
+                            self.value_scratch.push(value);
                         }
                     } else {
-                        values.push(value);
+                        self.value_scratch.push(value);
                     }
                 }
             }
         }
-        Ok(values)
+        Ok(())
     }
 
     // <ratio> = <number [0,∞]> [ '/' <number [0,∞]> ]?
     // https://drafts.csswg.org/css-values-4/#ratios
-    pub(super) fn parse_ratio(&mut self, numerator: Number<'a>) -> PResult<Ratio<'a>> {
+    pub(super) fn parse_ratio(&mut self, numerator: Number) -> PResult<Ratio> {
         let (_, solidus_span) = self.cursor.expect_solidus()?;
         let denominator = self.parse::<Number>()?;
         if denominator.value <= 0.0 {
@@ -906,13 +925,16 @@ impl<'a> Parser<'a> {
         let modifiers = self.parse_url_modifiers()?;
         let end = self.cursor.expect_r_paren()?.1.end;
         let span = Span { start: name.span.start, end };
-        Ok(Url { span, name, value, modifiers })
+        Ok(Url { span, name, value, modifiers: modifiers.into_arena_slice() })
     }
 
     // <urange> = u '+' <ident-token> '?'* | u <dimension-token> '?'* | u <number-token> …
     // Written `U+0-10FFFF`, `U+4??`, etc. https://drafts.csswg.org/css-syntax-3/#urange-syntax
-    fn parse_unicode_range(&mut self, prefix_ident: &Ident<'a>) -> PResult<UnicodeRange<'a>> {
-        let prefix = prefix_ident.raw.chars().next().unwrap();
+    fn parse_unicode_range(
+        &mut self,
+        prefix_ident: &Ident<'a>,
+    ) -> PResult<oxc_allocator::Box<'a, UnicodeRange<'a>>> {
+        let prefix = prefix_ident.span.slice(self.source).chars().next().unwrap();
         let (span_start, span_end) = match self.cursor.bump()? {
             TokenWithSpan { token: Token::Plus(..), span: plus_token_span } => {
                 let start = plus_token_span.start;
@@ -1014,7 +1036,7 @@ impl<'a> Parser<'a> {
         // NOT errors: reference compilers pass such ranges through and
         // browsers clamp/ignore them at used-value time (`U+??????`,
         // `U+123456`, `U+1A2B3C-10FFFF` all appear in real-world corpora).
-        Ok(unicode_range)
+        Ok(self.alloc(unicode_range))
     }
 }
 
@@ -1035,7 +1057,7 @@ impl<'a> Parse<'a> for BracketBlock<'a> {
             }
         }
         let end = input.cursor.expect_r_bracket()?.1.end;
-        Ok(BracketBlock { value, span: Span { start, end } })
+        Ok(BracketBlock { value: value.into_arena_slice(), span: Span { start, end } })
     }
 }
 
@@ -1077,7 +1099,7 @@ impl<'a> Parse<'a> for ComponentValues<'a> {
         if let Some(value) = values.last() {
             span.end = value.span().end;
         }
-        Ok(ComponentValues { span, values })
+        Ok(ComponentValues { span, values: values.into_arena_slice() })
     }
 }
 
@@ -1124,7 +1146,7 @@ impl<'a> Parse<'a> for Function<'a> {
                         let args = input.parse_function_args()?;
                         let (_, Span { end, .. }) = input.cursor.expect_r_paren()?;
                         let span = Span { start: name.span().start, end };
-                        Ok(Function { span, name, args })
+                        Ok(Function { span, name, args: args.into_arena_slice() })
                     }
                 }
             }
@@ -1229,19 +1251,19 @@ impl<'a> Parse<'a> for InterpolableStr<'a> {
 }
 
 // <number-token>
-impl<'a> Parse<'a> for Number<'a> {
+impl<'a> Parse<'a> for Number {
     fn parse(input: &mut Parser<'a>) -> PResult<Self> {
         let (number, span) = input.cursor.expect_number()?;
         number
             .raw
             .parse()
             .map_err(|_| Error { kind: ErrorKind::InvalidNumber, span })
-            .map(|value| Self { value, raw: number.raw, span })
+            .map(|value| Self { span, value })
     }
 }
 
 // <percentage> = <percentage-token>   (a <number> immediately followed by '%')
-impl<'a> Parse<'a> for Percentage<'a> {
+impl<'a> Parse<'a> for Percentage {
     fn parse(input: &mut Parser<'a>) -> PResult<Self> {
         let (token, span) = input.cursor.expect_percentage()?;
         Ok(Percentage {
@@ -1297,11 +1319,16 @@ impl<'a> Parse<'a> for Url<'a> {
             let modifiers = input.parse_url_modifiers()?;
             let end = input.cursor.expect_r_paren()?.1.end;
             let span = Span { start: prefix_start, end };
-            Ok(Url { name, value: Some(UrlValue::Str(value)), modifiers, span })
+            Ok(Url {
+                name,
+                value: Some(UrlValue::Str(value)),
+                modifiers: modifiers.into_arena_slice(),
+                span,
+            })
         } else if let Ok(value) = input.try_parse(UrlRaw::parse) {
             // The scan consumed the `)`, past any padding before it (`url( a )`)
             let span = Span { start: prefix_start, end: input.cursor.tokenizer.current_offset() };
-            Ok(Url { name, value: Some(UrlValue::Raw(value)), modifiers: input.vec(), span })
+            Ok(Url { name, value: Some(UrlValue::Raw(value)), modifiers: &[], span })
         } else {
             match input.syntax {
                 Syntax::Css => {
@@ -1315,7 +1342,7 @@ impl<'a> Parse<'a> for Url<'a> {
                     Ok(Url {
                         name,
                         value: Some(UrlValue::SassInterpolated(value)),
-                        modifiers: input.vec(),
+                        modifiers: &[],
                         span,
                     })
                 }
@@ -1323,7 +1350,7 @@ impl<'a> Parse<'a> for Url<'a> {
                     let value = UrlValue::LessEscapedStr(input.parse()?);
                     let (_, Span { end, .. }) = input.cursor.expect_r_paren()?;
                     let span = Span { start: prefix_start, end };
-                    Ok(Url { name, value: Some(value), modifiers: input.vec(), span })
+                    Ok(Url { name, value: Some(value), modifiers: &[], span })
                 }
             }
         }
@@ -1355,7 +1382,7 @@ impl<'a> Parse<'a> for UrlRaw<'a> {
                 } else {
                     url.raw
                 };
-                Ok(UrlRaw { value, raw: url.raw, span })
+                Ok(UrlRaw { span, value })
             }
             None => Err(Error {
                 kind: ErrorKind::Unexpected("<url>", token.token.symbol()),

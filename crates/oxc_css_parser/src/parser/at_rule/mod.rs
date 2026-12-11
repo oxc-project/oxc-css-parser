@@ -673,7 +673,10 @@ impl<'a> Parser<'a> {
             }
             if let Some((first, last)) = tokens.first().zip(tokens.last()) {
                 let span = Span { start: first.span.start, end: last.span.end };
-                Ok(Some(UnknownAtRulePrelude::TokenSeq(TokenSeq { span, tokens })))
+                Ok(Some(UnknownAtRulePrelude::TokenSeq(TokenSeq {
+                    span,
+                    tokens: tokens.into_arena_slice(),
+                })))
             } else {
                 Ok(None)
             }

@@ -19,14 +19,15 @@ fn first_declaration_value<'a>(ss: &'a Stylesheet<'static>) -> &'a [ComponentVal
     let Statement::Declaration(decl) = &rule.block.statements[0] else {
         panic!("expected declaration");
     };
-    &decl.value
+    decl.value
 }
 
 // `50....` is `50.` + `...`: the number owns the first dot (postcss lexes the
 // word `50.`) and a spread marker still follows — no stray `.` token.
 #[test]
 fn four_dots_after_number_split_as_trailing_dot_plus_spread() {
-    let ss = parse_scss("a { color: rgba(50 50 50 50....); }");
+    let code = "a { color: rgba(50 50 50 50....); }";
+    let ss = parse_scss(code);
     let [ComponentValue::Function(func)] = first_declaration_value(&ss) else {
         panic!("expected function value");
     };
@@ -36,7 +37,7 @@ fn four_dots_after_number_split_as_trailing_dot_plus_spread() {
     let ComponentValue::Number(number) = &*arg.value else {
         panic!("expected number");
     };
-    assert_eq!(number.raw, "50.");
+    assert_eq!(number.span.slice(code), "50.");
     // The spread consumed the remaining three dots; nothing is left over.
     assert_eq!(func.args.len(), 4);
 }
@@ -53,9 +54,10 @@ fn spread_after_number_is_untouched() {
 
 #[test]
 fn fraction_still_parses() {
-    let ss = parse_scss("a { width: 50.5px; }");
+    let code = "a { width: 50.5px; }";
+    let ss = parse_scss(code);
     let [ComponentValue::Dimension(dimension)] = first_declaration_value(&ss) else {
         panic!("expected dimension value");
     };
-    assert_eq!(dimension.value.raw, "50.5");
+    assert_eq!(dimension.value.span.slice(code), "50.5");
 }

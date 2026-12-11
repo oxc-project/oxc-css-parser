@@ -87,6 +87,11 @@ impl<'a> ParserBuilder<'a> {
             state: ParserState::default(),
             recoverable_errors: vec![],
             sass_pending_indents: 0,
+            statement_scratch: Vec::new(),
+            value_scratch: Vec::new(),
+            complex_selector_scratch: Vec::new(),
+            complex_child_scratch: Vec::new(),
+            simple_selector_scratch: Vec::new(),
         }
     }
 }

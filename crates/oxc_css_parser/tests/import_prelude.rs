@@ -23,12 +23,13 @@ fn at_rule_prelude<'a>(ss: &'a Stylesheet<'static>) -> &'a AtRulePrelude<'static
 // typed (`SassImportPrelude`), never flattened into raw modifier tokens.
 #[test]
 fn scss_multi_path_import_is_sass_import_prelude() {
-    let ss = parse("@import 'mixins', 'variables', 'reset';", Syntax::Scss);
+    let code = "@import 'mixins', 'variables', 'reset';";
+    let ss = parse(code, Syntax::Scss);
     let AtRulePrelude::SassImport(import) = at_rule_prelude(&ss) else {
         panic!("expected SassImportPrelude");
     };
     assert_eq!(import.paths.len(), 3);
-    assert_eq!(import.paths[0].raw, "'mixins'");
+    assert_eq!(import.paths[0].span.slice(code), "'mixins'");
     assert_eq!(import.comma_spans.len(), 2);
 }
 

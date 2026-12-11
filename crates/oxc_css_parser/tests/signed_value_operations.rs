@@ -19,7 +19,7 @@ fn first_declaration_value<'a>(ss: &'a Stylesheet<'static>) -> &'a [ComponentVal
     let Statement::Declaration(decl) = &rule.block.statements[0] else {
         panic!("expected declaration");
     };
-    &decl.value
+    decl.value
 }
 
 /// The left operand, operator and right operand of the only value, a binary operation.
@@ -35,7 +35,7 @@ fn first_function_args<'a>(ss: &'a Stylesheet<'static>) -> &'a [ComponentValue<'
     let [ComponentValue::Function(function)] = first_declaration_value(ss) else {
         panic!("expected a single function value");
     };
-    &function.args
+    function.args
 }
 
 // lessc: a comma can never be an operand, `func(20px, +20px)` is two args
@@ -293,6 +293,6 @@ fn sign_after_a_comment_and_whitespace_is_a_sign() {
         else {
             panic!("expected two numbers for {syntax:?}, got {:?}", first_declaration_value(&ss));
         };
-        assert_eq!(number.raw, "-2");
+        assert_eq!(number.span.slice(code), "-2");
     }
 }
