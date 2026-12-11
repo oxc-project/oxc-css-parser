@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.29](https://github.com/oxc-project/oxc-css-parser/compare/oxc-css-parser-v0.0.28...oxc-css-parser-v0.0.29) - 2026-12-11
+
+### Fixed
+
+- *(parser)* read a control directive's condition as a list, as dart-sass does ([#247](https://github.com/oxc-project/oxc-css-parser/pull/247))
+
+### Other
+
+- *(ast)* [**breaking**] shrink the AST and move its lists to the arena at exact length ([#248](https://github.com/oxc-project/oxc-css-parser/pull/248))
+
 ## [0.0.28](https://github.com/oxc-project/oxc-css-parser/compare/oxc-css-parser-v0.0.27...oxc-css-parser-v0.0.28) - 2026-12-11
 
 ### Fixed
