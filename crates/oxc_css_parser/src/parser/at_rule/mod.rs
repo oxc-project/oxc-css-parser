@@ -405,7 +405,8 @@ impl<'a> Parse<'a> for AtRule<'a> {
                 }
                 "while" => {
                     input.eat_sass_line_continuation()?;
-                    let prelude = input.parse()?;
+                    // A list, as `@if`'s condition (`SassConditionalClause`)
+                    let prelude = input.parse_maybe_sass_list(/* allow_comma */ true)?;
                     let block = input.parse::<SimpleBlock>()?;
                     let end = block.span.end;
                     (Some(AtRulePrelude::SassExpr(input.alloc(prelude))), Some(block), end)

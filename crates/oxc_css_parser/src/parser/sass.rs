@@ -891,11 +891,12 @@ impl<'a> Parse<'a> for SassAtRootQuery<'a> {
     }
 }
 
-// A conditional clause: <expression> { <block> }  (body of @if / @else if / @while)
+// A conditional clause: <expression> { <block> }  (body of @if / @else if / @while).
+// The expression may be a list, as in dart-sass: `@if 1 -2 == 0` is the list `1 (-2 == 0)`.
 impl<'a> Parse<'a> for SassConditionalClause<'a> {
     fn parse(input: &mut Parser<'a>) -> PResult<Self> {
         input.eat_sass_line_continuation()?;
-        let condition = input.parse::<ComponentValue>()?;
+        let condition = input.parse_maybe_sass_list(/* allow_comma */ true)?;
         let block = input.parse::<SimpleBlock>()?;
         let span = Span { start: condition.span().start, end: block.span.end };
         Ok(SassConditionalClause { span, condition, block })
