@@ -160,6 +160,25 @@ fn placeholder_attribute_selector_value() {
 }
 
 #[test]
+fn placeholder_attribute_selector_name() {
+    // The rule must not fall back to a declaration named `` `oxfmt_css_0` `` (oxc-project/oxc#32180).
+    let ss = parse("`oxfmt_css_0`:hover > &,\n[`oxfmt_css_1`] > & {color:red}", Some(opts()));
+    let [Statement::QualifiedRule(qr)] = ss.statements else {
+        panic!("expected a single qualified rule");
+    };
+    assert_eq!(qr.selector.selectors.len(), 2);
+    let ComplexSelectorChild::CompoundSelector(compound) = &qr.selector.selectors[1].children[0]
+    else {
+        panic!("expected compound selector");
+    };
+    assert!(matches!(
+        &compound.children[0],
+        SimpleSelector::Attribute(attr)
+            if matches!(&attr.name.name, InterpolableIdent::Placeholder(p) if p.index == 1)
+    ));
+}
+
+#[test]
 fn placeholder_led_bare_brace_is_absorbed_as_rule() {
     // A bare `{` after the placeholder (even across a newline) IS absorbed: the
     // placeholder is the selector for that block (a bare block is meaningless

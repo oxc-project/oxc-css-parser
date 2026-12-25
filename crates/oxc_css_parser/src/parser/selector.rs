@@ -325,7 +325,11 @@ impl<'a> Parse<'a> for AttributeSelector<'a> {
 
         let name = match input.cursor.peek()? {
             TokenWithSpan {
-                token: Token::Ident(..) | Token::HashLBrace(..) | Token::AtLBraceVar(..),
+                token:
+                    Token::Ident(..)
+                    | Token::HashLBrace(..)
+                    | Token::AtLBraceVar(..)
+                    | Token::Placeholder(..),
                 ..
             } => {
                 let ident = input.parse::<InterpolableIdent>()?;
