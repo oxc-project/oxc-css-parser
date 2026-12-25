@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.30](https://github.com/oxc-project/oxc-css-parser/compare/oxc-css-parser-v0.0.29...oxc-css-parser-v0.0.30) - 2026-12-25
+
+### Fixed
+
+- *(parser)* accept a css-in-js placeholder as an attribute selector name ([#259](https://github.com/oxc-project/oxc-css-parser/pull/259))
+
+### Other
+
+- *(benchmark)* replace CodSpeed with Seabed's Valgrind cycle estimates ([#254](https://github.com/oxc-project/oxc-css-parser/pull/254))
+- *(benchmark)* count instructions with Seabed ([#252](https://github.com/oxc-project/oxc-css-parser/pull/252))
+
 ## [0.0.29](https://github.com/oxc-project/oxc-css-parser/compare/oxc-css-parser-v0.0.28...oxc-css-parser-v0.0.29) - 2026-12-11
 
 ### Fixed
