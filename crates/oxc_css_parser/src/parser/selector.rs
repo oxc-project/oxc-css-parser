@@ -1558,7 +1558,7 @@ fn expect_unsigned_int<'a>(input: &mut Parser<'a>) -> PResult<(token::Number<'a>
 
 #[cfg(test)]
 mod tests {
-    use crate::{Allocator, Parser, Syntax, ast::AnPlusB};
+    use crate::{Allocator, Parser, Syntax, ast::AnPlusB, error::ErrorKind};
 
     /// The dash-digit An+B forms compute the same `a`/`b` regardless of case;
     /// the ast fixtures only pin acceptance, so pin the values here.
@@ -1577,6 +1577,29 @@ mod tests {
             let allocator = Allocator::default();
             let nth = Parser::new(&allocator, source, Syntax::Css).parse::<AnPlusB>().unwrap();
             assert_eq!((nth.a, nth.b), (a, b), "{source}");
+        }
+    }
+
+    #[test]
+    fn an_plus_b_integer_bounds() {
+        for (source, a, b) in [
+            ("2147483647n+1", i32::MAX, 1),
+            ("-2147483648n+1", i32::MIN, 1),
+            ("16777217n+1", 16_777_217, 1),
+            ("2n + 2147483647", 2, i32::MAX),
+            ("2n -2147483648", 2, i32::MIN),
+        ] {
+            let allocator = Allocator::default();
+            let nth = Parser::new(&allocator, source, Syntax::Css).parse::<AnPlusB>().unwrap();
+            assert_eq!((nth.a, nth.b), (a, b), "{source}");
+        }
+
+        for source in
+            ["2147483648n+1", "-2147483649n+1", "1e30n+1", "1.0n+1", "1e2n+1", "2n + 2147483648"]
+        {
+            let allocator = Allocator::default();
+            let err = Parser::new(&allocator, source, Syntax::Css).parse::<AnPlusB>().unwrap_err();
+            assert!(matches!(err.kind, ErrorKind::ExpectInteger), "{source}: {err:?}");
         }
     }
 }
