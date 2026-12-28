@@ -284,9 +284,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_allocator"
-version = "0.165.0"
+version = "0.165.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71d44bca15bcef2af0fd86266363d10452eaf4b7256da1cb099fc19e88fb8682"
+checksum = "b0c3abb638a581fe19c66c681337d6ef4d30a80f5b908a3815b0977fdd961ec7"
 dependencies = [
  "allocator-api2",
  "hashbrown",
