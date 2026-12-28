@@ -9,6 +9,7 @@ on:
     paths:
       - "**/*.rs"
       - "Cargo.lock"
+      - "rust-toolchain.toml"
       - "Cargo.toml"
       - "crates/oxc_css_parser/Cargo.toml"
       - "benchmark/fixtures/**"
@@ -19,6 +20,7 @@ on:
     paths:
       - "**/*.rs"
       - "Cargo.lock"
+      - "rust-toolchain.toml"
       - "Cargo.toml"
       - "crates/oxc_css_parser/Cargo.toml"
       - "benchmark/fixtures/**"
