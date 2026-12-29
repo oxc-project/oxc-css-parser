@@ -201,6 +201,13 @@ impl<'a> Tokenizer<'a> {
         iter.next().zip(iter.next()).map(|((start, first), (_, second))| (start, first, second))
     }
 
+    /// Span of the single UTF-8 character starting at `start` (a `ByteIndices` offset).
+    #[cold]
+    fn char_span(&self, start: u32) -> Span {
+        let len = self.source[start as usize..].chars().next().map_or(1, char::len_utf8);
+        Span { start, end: start + compact_offset(len) }
+    }
+
     #[cold]
     fn build_eof_error(&self) -> Error {
         if self.source_too_long {
@@ -770,13 +777,13 @@ impl<'a> Tokenizer<'a> {
     // <string-token> = '"' ... '"' | '\'' ... '\''
     // https://drafts.csswg.org/css-syntax-3/#consume-string-token
     pub(crate) fn scan_string_only(&mut self) -> PResult<(Str<'a>, Span)> {
-        let (start, quote) = match self.state.chars.next() {
-            Some((index, c @ (b'\'' | b'"'))) => (index, c),
+        let (start, quote) = match self.state.chars.peek() {
+            Some((index, c @ (b'\'' | b'"'))) => {
+                self.state.chars.next();
+                (index, c)
+            }
             Some((index, _)) => {
-                return Err(Error {
-                    kind: ErrorKind::ExpectString,
-                    span: Span { start: index, end: index + 1 },
-                });
+                return Err(Error { kind: ErrorKind::ExpectString, span: self.char_span(index) });
             }
             None => return Err(self.build_eof_error()),
         };
@@ -1078,9 +1085,7 @@ impl<'a> Tokenizer<'a> {
                 Ok(true)
             }
             Some(..) if self.syntax == Syntax::Less => Ok(false),
-            Some((i, _)) => {
-                Err(Error { kind: ErrorKind::InvalidUrl, span: Span { start: i, end: i + 1 } })
-            }
+            Some((i, _)) => Err(Error { kind: ErrorKind::InvalidUrl, span: self.char_span(i) }),
             None => Err(self.build_eof_error()),
         }
     }
@@ -1763,5 +1768,47 @@ pub fn ident_starts_at(source: &str, at: u32) -> bool {
         Some(b'-') => matches!(bytes.get(at + 1), Some(&c) if is_start_of_ident(c) && c != b'-'),
         Some(&c) => is_start_of_ident(c),
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Token, Tokenizer};
+    use crate::{
+        Allocator, Parser, Syntax,
+        ast::{Stylesheet, UrlRaw},
+        error::ErrorKind,
+        pos::Span,
+    };
+
+    #[test]
+    fn scan_string_only_preserves_utf8_boundary_on_error() {
+        let allocator = Allocator::default();
+        let source = "é";
+        let mut tokenizer = Tokenizer::new(&allocator, source, Syntax::Less, None, false);
+        let err = tokenizer.scan_string_only().unwrap_err();
+        assert!(matches!(err.kind, ErrorKind::ExpectString));
+        assert_eq!(err.span, Span { start: 0, end: 2 });
+        assert_eq!(err.span.slice(source), "é");
+        assert_eq!(tokenizer.current_offset(), 0);
+
+        let next = tokenizer.bump().unwrap();
+        assert!(matches!(next.token, Token::Ident(..)));
+        assert_eq!(next.span.slice(source), "é");
+
+        let less_source = "[a=~é] {}";
+        let err =
+            Parser::new(&allocator, less_source, Syntax::Less).parse::<Stylesheet>().unwrap_err();
+        assert!(matches!(err.kind, ErrorKind::ExpectString));
+        assert_eq!(err.span.slice(less_source), "é");
+    }
+
+    #[test]
+    fn url_invalid_char_span_preserves_utf8_boundary() {
+        let allocator = Allocator::default();
+        let source = "foo é)";
+        let err = Parser::new(&allocator, source, Syntax::Css).parse::<UrlRaw>().unwrap_err();
+        assert!(matches!(err.kind, ErrorKind::InvalidUrl));
+        assert_eq!(err.span.slice(source), "é");
     }
 }
