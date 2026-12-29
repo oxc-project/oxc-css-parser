@@ -1679,13 +1679,14 @@ impl<'a> Tokenizer<'a> {
     #[inline]
     pub(crate) fn is_start_of_ident(&self) -> bool {
         match self.state.chars.peek() {
-            Some((_, c)) if is_start_of_ident(c) => true,
+            // `is_start_of_ident` accepts a `-` too, but one starts an ident only before an ident start
             Some((_, b'-')) => {
                 let mut chars = self.state.chars.clone();
                 chars.next();
                 matches!(chars.peek(), Some((_, c)) if is_start_of_ident(c))
             }
-            _ => false,
+            Some((_, c)) => is_start_of_ident(c),
+            None => false,
         }
     }
 
