@@ -22,10 +22,9 @@ fn parse_ndashdigit_b(name: &str, prefix: &str, digits_span: Span) -> Option<PRe
     Some(if digits.bytes().any(|b| !b.is_ascii_digit()) {
         Err(Error { kind: ErrorKind::ExpectUnsignedInteger, span: digits_span })
     } else {
-        digits
-            .parse::<i32>()
-            .map(|b| -b)
-            .map_err(|_| Error { kind: ErrorKind::ExpectInteger, span: digits_span })
+        // From the `-` that ends `prefix`: it is the sign
+        i32::try_from(token::Number { raw: &name[prefix.len() - 1..] })
+            .map_err(|kind| Error { kind, span: digits_span })
     })
 }
 
@@ -1588,15 +1587,24 @@ mod tests {
             ("16777217n+1", 16_777_217, 1),
             ("2n + 2147483647", 2, i32::MAX),
             ("2n -2147483648", 2, i32::MIN),
+            ("2n-2147483648", 2, i32::MIN),
+            ("-n-2147483648", -1, i32::MIN),
+            // Outside `i32`: clamped
+            ("2147483648n+1", i32::MAX, 1),
+            ("-2147483649n+1", i32::MIN, 1),
+            ("2n + 2147483648", 2, i32::MAX),
+            ("2n -2147483649", 2, i32::MIN),
+            ("2n-2147483649", 2, i32::MIN),
+            // The sign is its own token: the magnitude clamps first, as in `cssparser`
+            ("2n - 2147483648", 2, -i32::MAX),
+            ("2n- 2147483648", 2, -i32::MAX),
         ] {
             let allocator = Allocator::default();
             let nth = Parser::new(&allocator, source, Syntax::Css).parse::<AnPlusB>().unwrap();
             assert_eq!((nth.a, nth.b), (a, b), "{source}");
         }
 
-        for source in
-            ["2147483648n+1", "-2147483649n+1", "1e30n+1", "1.0n+1", "1e2n+1", "2n + 2147483648"]
-        {
+        for source in ["1.0n+1", "1e2n+1", "99999999999.5n+1", "99999999999E2n+1", "n +1.0"] {
             let allocator = Allocator::default();
             let err = Parser::new(&allocator, source, Syntax::Css).parse::<AnPlusB>().unwrap_err();
             assert!(matches!(err.kind, ErrorKind::ExpectInteger), "{source}: {err:?}");
