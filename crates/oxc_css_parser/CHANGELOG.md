@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.31](https://github.com/oxc-project/oxc-css-parser/compare/oxc-css-parser-v0.0.30...oxc-css-parser-v0.0.31) - 2026-12-30
+
+### Fixed
+
+- *(tokenizer)* avoid UB when parsing An+B integers ([#265](https://github.com/oxc-project/oxc-css-parser/pull/265))
+- *(tokenizer)* don't split multi-byte UTF-8 characters on error ([#266](https://github.com/oxc-project/oxc-css-parser/pull/266))
+- *(tokenizer)* don't panic on a `-` that starts no ident ([#264](https://github.com/oxc-project/oxc-css-parser/pull/264))
+
 ## [0.0.30](https://github.com/oxc-project/oxc-css-parser/compare/oxc-css-parser-v0.0.29...oxc-css-parser-v0.0.30) - 2026-12-25
 
 ### Fixed
